@@ -387,7 +387,7 @@ app.whenReady().then(async () => {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '덕질로그 열기', click: show },
     { label: '바탕화면에서 꾸미기', accelerator: SHORTCUT, click: openOverlay },
-    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); } },
+    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); overlay?.loadURL(`${REMOTE}?overlay=1#live`); } },
     { type: 'separator' },
     { label: '종료', click: () => { quitting = true; app.quit(); } },
   ]));
