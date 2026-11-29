@@ -472,7 +472,7 @@ function handleAct(a, i) {
   if (a === 'pl-play') return playQueueAt(Number(i));
   if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
   if (a === 'pl-edit') return editPlaylist();
-  if (a === 'add-now') return addToPlaylist(currentNow());
+  if (a === 'add-now') return openSongChooser('', { mode: 'add' });
   if (a === 'folder') return openFolderAt(Number(i));
   if (a === 'folder-add') return addFolder();
   if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
@@ -517,11 +517,12 @@ function onDeskClick(e) {
   }
   const w = e.target.closest('[data-w]');
   if (!w) return;
-  if (w.dataset.w === 'song' || w.dataset.w === 'album') return openSongChooser();
+  if (w.dataset.w === 'album') return; // 음악 위젯은 ＋(커버)·＋ 담기·고르기 버튼으로만 고르기 화면
+  if (w.dataset.w === 'song') return openSongChooser();
   if (w.dataset.w === 'folders') return editFolders();
   if (w.dataset.w === 'fav') return openFavCircles();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
-  if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
+  if (view === 'live' && w.dataset.w === 'rank') return openSongPicker();
   editWidget(w.dataset.w);
 }
 $('#scaler').onclick = onDeskClick;
@@ -1159,6 +1160,7 @@ function picked(t, mode) {
   startTrack(t);
 }
 function openSongChooser(query = '', { mode = 'song' } = {}) {
+  const nowT = currentNow(); // 지금 나오는 곡 (Spotify·유튜브·미리듣기)
   const box = document.createElement('div');
   box.style.cssText = 'display:grid;gap:14px';
   const connected = me.integrations.spotify || me.integrations.lastfm;
@@ -1171,7 +1173,7 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
     </div>
     <button class="btn spotify" data-app>🎧 Spotify에서 틀고 돌아오기</button>
     <p class="hint" style="margin:-6px 0 0">${window.fandomDesktop ? 'Spotify 앱에서 노래를 틀면 바로 알아채요.' : connected ? 'Spotify에서 노래를 틀고 돌아오면 그 노래로 바뀌어요 (Last.fm 연결).' : '설정에서 Last.fm을 연결하면, Spotify에서 노래를 틀고 돌아오기만 해도 바뀌어요.'}</p>
-    ${EXT ? `<div class="field"><span>지금 재생 중</span><div class="song-list" data-list="now">${songRow(EXT, 0)}</div></div>` : ''}
+    ${nowT?.title ? `<div class="field"><span>지금 재생 중${mode === 'add' ? ' — 눌러서 담기' : ''}</span><div class="song-list" data-list="now">${songRow(nowT, 0)}</div></div>` : ''}
     <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
     <div class="song-list" data-list="search"></div>
     ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
@@ -1182,7 +1184,7 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
     if (mode === 'add') return addToPlaylist(t);
     setSongFromTrack(t); if (name !== 'now') startTrack(t);
   });
-  bind('now', [EXT]); bind('recent', recent);
+  bind('now', [nowT]); bind('recent', recent);
   const search = async () => {
     const q = $('input[type=search]', box).value.trim();
     if (!q) return;
