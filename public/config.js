@@ -9,7 +9,7 @@ window.FANDOM_CONFIG = {
   spotifyClientId: '',
 
   // Last.fm API 키 (https://www.last.fm/api/account/create)
-  lastfmApiKey: '',
+  lastfmApiKey: '6e131dadeb3f4749e6cda002302a3121',
 
   // 노트북 앱 설치 파일 (GitHub Releases에 자동으로 올라가요)
   desktopDownload: {
