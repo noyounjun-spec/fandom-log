@@ -1,0 +1,9 @@
+// 노트북 앱 → 화면(웹사이트) 연결 다리: 화면이 바탕화면을 바꾸고 자동 실행을 켤 수 있게 해 줌
+// (이 기능은 노트북 앱 안에서 연 덕질로그 화면에만 생겨요)
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('fandomDesktop', {
+  status: () => ipcRenderer.invoke('desk:status'),
+  setWallpaper: (bytes) => ipcRenderer.invoke('desk:wallpaper', bytes),
+  setAutostart: (enable) => ipcRenderer.invoke('desk:autostart', !!enable),
+});

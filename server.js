@@ -43,6 +43,28 @@ if (-not [FandomWall]::SystemParametersInfo(20, 0, $env:FANDOM_WALL, 3)) { throw
   await run('gsettings', ['set', 'org.gnome.desktop.background', 'picture-uri-dark', uri]).catch(() => {});
 }
 
+// PNG 이미지를 저장하고 바탕화면으로 설정 (노트북 앱·로컬 서버 공통)
+async function applyWallpaperPng(png) {
+  png = Buffer.from(png);
+  if (png.subarray(1, 4).toString() !== 'PNG') return { ok: false, status: 400, error: '이미지가 아니에요' };
+  fs.mkdirSync(WALL_DIR, { recursive: true });
+  // 매번 새 이름으로 저장 (같은 이름이면 Mac이 예전 그림을 계속 보여줌), 예전 파일은 정리
+  const file = path.join(WALL_DIR, `바탕화면-${Date.now()}.png`);
+  fs.writeFileSync(file, png);
+  for (const f of fs.readdirSync(WALL_DIR).filter((f) => /^바탕화면-\d+\.png$/.test(f)).sort().slice(0, -3)) fs.rmSync(path.join(WALL_DIR, f), { force: true });
+  try {
+    await setWallpaper(file);
+    console.log(`🖼  바탕화면을 바꿨어요: ${file}`);
+    return { ok: true, file };
+  } catch (e) {
+    console.error('바탕화면 변경 실패:', e.message);
+    const hint = process.platform === 'darwin'
+      ? 'Mac 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 덕질로그의 "System Events"를 켜 주세요'
+      : '바탕화면을 바꾸지 못했어요';
+    return { ok: false, status: 500, error: hint, detail: e.message, file };
+  }
+}
+
 // ───────────── 컴퓨터 켤 때 자동 실행 ─────────────
 const AUTOSTART = {
   win32: path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', '덕질로그.vbs'),
@@ -101,23 +123,8 @@ async function handleDesktop(req, res, p) {
   }
   if (p === '/api/desktop/wallpaper' && req.method === 'POST') {
     const png = await readBody(req, 40 * 1024 * 1024);
-    if (png.subarray(1, 4).toString() !== 'PNG') return sendJson(res, 400, { error: '이미지가 아니에요' });
-    fs.mkdirSync(WALL_DIR, { recursive: true });
-    // 매번 새 이름으로 저장 (같은 이름이면 Mac이 예전 그림을 계속 보여줌), 예전 파일은 정리
-    const file = path.join(WALL_DIR, `바탕화면-${Date.now()}.png`);
-    fs.writeFileSync(file, png);
-    for (const f of fs.readdirSync(WALL_DIR).filter((f) => /^바탕화면-\d+\.png$/.test(f)).sort().slice(0, -3)) fs.rmSync(path.join(WALL_DIR, f), { force: true });
-    try {
-      await setWallpaper(file);
-      console.log(`🖼  바탕화면을 바꿨어요: ${file}`);
-      return sendJson(res, 200, { ok: true, file });
-    } catch (e) {
-      console.error('바탕화면 변경 실패:', e.message);
-      const hint = process.platform === 'darwin'
-        ? 'Mac 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 터미널(또는 node)의 "System Events"를 켜 주세요'
-        : '바탕화면을 바꾸지 못했어요';
-      return sendJson(res, 500, { error: hint, detail: e.message, file });
-    }
+    const r = await applyWallpaperPng(png);
+    return sendJson(res, r.ok ? 200 : r.status || 500, r);
   }
   if (p === '/api/desktop/autostart' && req.method === 'POST') {
     const { enable } = JSON.parse((await readBody(req, 1000)).toString() || '{}');
@@ -158,7 +165,7 @@ function startServer({ port = PORT, autostart } = {}) {
     srv.listen(port, HOST, () => res(srv));
   });
 }
-module.exports = { startServer, setWallpaper };
+module.exports = { startServer, setWallpaper, applyWallpaperPng, WALL_DIR };
 
 // 'node server.js'로 직접 실행했을 때
 if (require.main === module) {

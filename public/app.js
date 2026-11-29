@@ -1209,11 +1209,24 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 
 // ═════════════ 노트북 바탕화면 자동 적용 (덕질로그 연결 프로그램으로 열었을 때) ═════════════
 let DESKTOP = null, deskTimer = null, lastApply = 0, applying = false;
+// 노트북 앱 안에서는 앱이 준 연결 다리(fandomDesktop)를, 아니면 내 컴퓨터의 연결 프로그램(server.js)을 사용
+const deskBridge = window.fandomDesktop ? {
+  status: () => window.fandomDesktop.status(),
+  wallpaper: async (blob) => window.fandomDesktop.setWallpaper(new Uint8Array(await blob.arrayBuffer())),
+  autostart: (on) => window.fandomDesktop.setAutostart(on),
+} : {
+  status: async () => { const r = await fetch('/api/desktop/status'); return r.ok ? r.json() : null; },
+  wallpaper: async (blob) => {
+    const r = await fetch('/api/desktop/wallpaper', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
+    return { ...(await r.json().catch(() => ({}))), ok: r.ok };
+  },
+  autostart: async (on) => {
+    const r = await fetch('/api/desktop/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: on }) });
+    return { ok: r.ok };
+  },
+};
 async function checkDesktop() {
-  try {
-    const r = await fetch('/api/desktop/status');
-    if (r.ok) DESKTOP = await r.json();
-  } catch {}
+  try { DESKTOP = (await deskBridge.status()) || null; } catch { DESKTOP = null; }
   $('#desk-panel').classList.toggle('hidden', !DESKTOP);
 }
 const autoWallOn = () => DESKTOP && localStorage.getItem('desk-setup') && localStorage.getItem('auto-wall') !== 'off';
@@ -1250,9 +1263,8 @@ async function applyDesktopNow({ quiet = false } = {}) {
       const canvas = await html2canvas(desk, { scale: (sw * dpr) / W, useCORS: true, backgroundColor: null, width: W, height: H, logging: false });
       blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
     } finally { holder.remove(); }
-    const r = await fetch('/api/desktop/wallpaper', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || '바탕화면을 바꾸지 못했어요');
+    const j = await deskBridge.wallpaper(blob);
+    if (!j?.ok) throw new Error(j?.error || '바탕화면을 바꾸지 못했어요');
     lastApply = Date.now();
     toast(quiet ? '💻 바탕화면을 업데이트했어요' : '💻 노트북 바탕화면에 적용했어요!');
   } catch (e) {
@@ -1278,7 +1290,7 @@ function desktopSetupSheet() {
     try {
       localStorage.setItem('desk-setup', '1');
       localStorage.setItem('auto-wall', 'on');
-      await fetch('/api/desktop/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: $('#setup-autostart', box).checked }) }).catch(() => {});
+      await deskBridge.autostart($('#setup-autostart', box).checked).catch(() => {});
       await applyDesktopNow();
       lastApply = Date.now();
       closeSheet();
@@ -1295,7 +1307,7 @@ function maybeDesktopSetup() {
 // 설정 화면의 '노트북 바탕화면' 칸
 async function renderDeskPanel() {
   if (!DESKTOP) return;
-  DESKTOP = await (await fetch('/api/desktop/status')).json();
+  DESKTOP = (await deskBridge.status()) || DESKTOP;
   $('#auto-wall').checked = !!autoWallOn();
   $('#autostart').checked = !!DESKTOP.autostart;
   $('#desk-folder').textContent = DESKTOP.folder;
@@ -1305,8 +1317,8 @@ $('#auto-wall').onchange = (e) => {
   if (e.target.checked) { localStorage.setItem('desk-setup', '1'); applyDesktopNow().catch(() => {}); }
 };
 $('#autostart').onchange = async (e) => {
-  const r = await fetch('/api/desktop/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: e.target.checked }) });
-  toast(r.ok ? (e.target.checked ? '컴퓨터를 켤 때 자동으로 실행돼요' : '자동 실행을 껐어요') : '바꾸지 못했어요');
+  const r = await deskBridge.autostart(e.target.checked).catch(() => ({}));
+  toast(r?.ok ? (e.target.checked ? '컴퓨터를 켤 때 자동으로 실행돼요' : '자동 실행을 껐어요') : '바꾸지 못했어요');
 };
 $('#desk-apply').onclick = () => applyDesktopNow().catch(() => {});
 
