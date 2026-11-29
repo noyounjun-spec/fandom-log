@@ -352,7 +352,7 @@ async function playAt(list, i, from) {
     if (!t.preview) { if (list.length === 1) toast('이 곡은 미리듣기를 찾지 못했어요'); continue; }
     Object.assign(P, { list, i, from, now: t });
     P.audio.src = t.preview;
-    try { await P.audio.play(); } catch { toast('재생하려면 ▶ 버튼을 한 번 더 눌러 주세요'); }
+    try { await P.audio.play(); logPlay(t); } catch { toast('재생하려면 ▶ 버튼을 한 번 더 눌러 주세요'); }
     setMediaSession(t);
     desktopChanged();
     redraw(); showNowBar();
@@ -440,6 +440,8 @@ function handleAct(a, i) {
     window.fandomDesktop.sendAction('wallpaper', { fn: 'handleAct', args: [a, i] });
     return;
   }
+  if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
+  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; return t && startTrack({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link }); }
   if (a === 'fd-open') return openDeskItem(Number(i));
   if (a === 'fd-all') return openHud(':desktop');
   if (a === 'pl-play') return playQueueAt(Number(i));
@@ -497,6 +499,111 @@ $('#scaler').onclick = onDeskClick;
 $('#live-stage').onclick = onDeskClick;
 
 const UPLOAD_KIND = { off: 'event', goods: 'goods', video: 'video' };
+// ───────────── 사진 보일 부분 조정 (위젯 칸 비율에 맞춰 자르기) ─────────────
+// 위젯과 똑같은 비율의 틀 안에서 사진을 끌어서 옮기고, 확대해서 보이고 싶은 부분만 고르기.
+// 고른 부분은 따로 잘라 저장해서 바탕화면·저장 이미지·노트북 바탕화면 어디서나 똑같이 보여요.
+const CROPPABLE = ['fav', 'photo', 'goods', 'video', 'off'];
+function widgetRatio(id) {
+  const root = view === 'live' ? $('#live-stage') : $('#scaler');
+  const el = root?.querySelector(`[data-w=${id}]`);
+  const box = el?.querySelector('.off-photo') || el;
+  return box && box.offsetWidth && box.offsetHeight ? box.offsetWidth / box.offsetHeight : 1;
+}
+async function openCropper(id) {
+  const o = (S.w[id] ||= {});
+  const W = Recap.merged(R, S)[id] || {};
+  const src = Recap.imgUrl({ ...W, crop: null });
+  if (!src) return toast('먼저 사진을 넣어 주세요');
+  const ratio = widgetRatio(id);
+  const img = new Image();
+  if (/^https?:/.test(src)) img.crossOrigin = 'anonymous';
+  img.src = src;
+  try { await img.decode(); } catch { return toast('사진을 불러오지 못했어요'); }
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<p class="hint" style="margin:0">사진을 <b>끌어서</b> 옮기고, 아래 막대(또는 휠·두 손가락)로 <b>확대</b>해서 보이고 싶은 부분을 맞춰 주세요.</p>
+    <div class="crop-frame" style="aspect-ratio:${ratio};width:min(100%, ${Math.round(56 * ratio)}vh)"><img alt="" draggable="false"><div class="crop-grid"></div></div>
+    <label class="field"><span>확대</span><input type="range" min="1" max="4" step="0.01" value="1" data-zoom></label>
+    <div class="actions" style="margin:0"><button class="btn" data-save>이렇게 보이기</button><button class="btn ghost" data-reset>원래대로 (가운데 맞춤)</button></div>`;
+  const frame = $('.crop-frame', box), pic = $('img', frame), zoomIn = $('[data-zoom]', box);
+  pic.src = src;
+  let z = 1, ox = 0, oy = 0, W0 = 0, H0 = 0;
+  const base = () => Math.max(W0 / iw, H0 / ih); // 틀을 꽉 채우는 배율
+  const clamp = () => {
+    const sc = base() * z, dw = iw * sc, dh = ih * sc;
+    ox = Math.min(0, Math.max(W0 - dw, ox));
+    oy = Math.min(0, Math.max(H0 - dh, oy));
+  };
+  const paint = () => {
+    const sc = base() * z;
+    clamp();
+    pic.style.width = `${iw * sc}px`; pic.style.height = `${ih * sc}px`;
+    pic.style.transform = `translate(${ox}px, ${oy}px)`;
+  };
+  // 틀 크기가 정해진 뒤 시작 위치 (예전에 조정한 게 있으면 그대로)
+  const start = () => {
+    W0 = frame.clientWidth; H0 = frame.clientHeight;
+    const st = o.cropState;
+    if (st) {
+      z = st.z || 1; zoomIn.value = z;
+      const sc = base() * z;
+      ox = -st.fx * iw * sc; oy = -st.fy * ih * sc;
+    } else {
+      const sc = base();
+      ox = (W0 - iw * sc) / 2; oy = (H0 - ih * sc) / 2;
+    }
+    paint();
+  };
+  // 확대할 때는 틀 가운데를 기준으로
+  const zoomTo = (nz) => {
+    nz = Math.min(4, Math.max(1, nz));
+    const before = base() * z, after = base() * nz;
+    const cx = W0 / 2, cy = H0 / 2;
+    ox = cx - ((cx - ox) / before) * after;
+    oy = cy - ((cy - oy) / before) * after;
+    z = nz; zoomIn.value = z; paint();
+  };
+  zoomIn.oninput = () => zoomTo(Number(zoomIn.value));
+  frame.addEventListener('wheel', (e) => { e.preventDefault(); zoomTo(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
+  // 끌기 (마우스·터치), 두 손가락 확대
+  const pts = new Map();
+  let last = null, pinch = null;
+  frame.onpointerdown = (e) => { frame.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; };
+  frame.onpointermove = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch) zoomTo(z * (d / pinch));
+      pinch = d;
+      return;
+    }
+    ox += e.clientX - last[0]; oy += e.clientY - last[1];
+    last = [e.clientX, e.clientY];
+    paint();
+  };
+  frame.onpointerup = frame.onpointercancel = (e) => { pts.delete(e.pointerId); pinch = null; last = pts.size ? [...pts.values()][0] : null; };
+
+  $('[data-reset]', box).onclick = () => { delete o.crop; delete o.cropState; z = 1; zoomIn.value = 1; const sc = base(); ox = (W0 - iw * sc) / 2; oy = (H0 - ih * sc) / 2; paint(); redraw(); saveSettings(); toast('가운데 맞춤으로 돌렸어요'); };
+  $('[data-save]', box).onclick = () => {
+    const sc = base() * z;
+    const sx = -ox / sc, sy = -oy / sc, sw = W0 / sc, sh = H0 / sc;
+    const outW = Math.round(Math.min(1200, Math.max(400, sw))), outH = Math.round(outW / ratio);
+    const c = document.createElement('canvas');
+    c.width = outW; c.height = outH;
+    c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    try { o.crop = c.toDataURL('image/jpeg', 0.88); } catch { return toast('이 사진은 자를 수 없어요 (다른 사이트 사진)'); }
+    o.cropState = { fx: sx / iw, fy: sy / ih, z };
+    saveSettings(); redraw(); closeSheet();
+    toast('보일 부분을 맞췄어요 ✂️');
+  };
+  openSheet('✂️ 보일 부분 조정', box);
+  requestAnimationFrame(() => requestAnimationFrame(start));
+}
+
 async function photoPicker(current, onPick, widgetId) {
   const box = document.createElement('div');
   box.className = 'field';
@@ -574,7 +681,14 @@ async function editWidget(id) {
     };
     body.append(yl);
   }
-  if (id !== 'memo') body.append(await photoPicker(o.photo ?? auto.photo ?? null, (v) => set('photo', v), id));
+  if (id !== 'memo') body.append(await photoPicker(o.photo ?? auto.photo ?? null, (v) => { delete o.crop; delete o.cropState; set('photo', v); }, id));
+  if (CROPPABLE.includes(id)) {
+    const cb = document.createElement('button');
+    cb.className = 'btn ghost';
+    cb.textContent = '✂️ 사진 보일 부분 조정';
+    cb.onclick = () => { closeSheet(); setTimeout(() => openCropper(id), 250); };
+    body.append(cb);
+  }
   const ph = { fav: ['최애 이름', '한줄 코멘트'], song: ['곡 제목', '가수'], album: ['앨범 제목', '아티스트'], off: ['공연 이름', ''], photo: ['한줄 코멘트', ''],
     video: ['직캠 제목', '한줄 코멘트'], goods: ['굿즈 이름', '한줄 코멘트'], memo: ['제목', '내용'] }[id];
   body.append(field(ph[0], o.title ?? '', (v) => set('title', v), `placeholder="${esc(auto.title || ph[0])}" maxlength="40"`));
@@ -759,6 +873,7 @@ async function ytPlay(track) {
       },
     });
   } else YTP.player.loadVideoById(track.youtube);
+  logPlay(track);
   updateMediaSessionYT();
   redraw(); desktopChanged();
 }
@@ -836,7 +951,6 @@ function playQueueAt(i) {
   const t = pl[Q.i];
   t.plays = (t.plays || 0) + 1;
   saveSettings();
-  logPlay(t);
   if (t.youtube) ytPlay(t);
   else playAt([{ ...t }], 0, 'queue');
 }
