@@ -1,6 +1,6 @@
 {
   "name": "fandom-log",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "description": "덕질로그 - 노래와 사진이 살아있는 바탕화면이 되는 앱",
   "main": "desktop/main.js",
   "scripts": {
