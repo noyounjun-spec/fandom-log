@@ -724,3 +724,17 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .w-off.todo.compact .off-date { padding-top: 18px; }
 .w-off.todo.compact .off-num { font-size: 26px; }
 .w-off.todo.compact .off-ev { margin-top: 4px; }
+
+/* 지금 재생목록 · 다음 곡 */
+.q-line { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; font-size: 10.5px; color: var(--g-sub); cursor: pointer; min-width: 0; }
+.q-from { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--g-soft); color: var(--g-ink); font-weight: 500; }
+.q-next { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q-next b { color: var(--g-ink); font-weight: 500; }
+.q-next em, .q-badge { font-style: normal; font-size: 9.5px; padding: 1px 6px; border-radius: 999px; background: #fa2d48; color: #fff; }
+.q-badge { flex: none; }
+.pl li .q-del { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; color: var(--g-sub); opacity: .55; cursor: pointer; }
+.pl li .q-del:hover { opacity: 1; background: rgba(250, 45, 72, .14); color: #fa2d48; }
+.pl li.q-up .no { color: #fa2d48; }
+.pl-head { overflow: hidden; }
+.iphone .q-line, .android .q-line { display: none; }
+.pl-head .pl-tab + .pl-tab + .pl-tab + .mp-chip { margin-left: auto; }
