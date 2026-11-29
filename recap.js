@@ -63,7 +63,7 @@
     const w = W[id] || {};
     const area = `style="grid-area:${LAYOUT[ctx.device][id]}"`;
     const img = imgUrl(w);
-    const tag = `<span class="tag">${esc(w.label || LABEL[id])}</span>`;
+    const tag = `<span class="tag" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>`;
     const photoCard = (cls, extra = '') => `<div class="w ${cls} ${img ? '' : 'noimg'}" data-w="${id}" ${area}>${bg(img)}${tag}${extra}
       <div class="cap">${w.title ? `<b>${esc(w.title)}</b>` : ''}${esc(w.sub || '')}</div></div>`;
 
@@ -73,7 +73,7 @@
         if (!ms.length) return photoCard('w-fav'); // 최애 동그라미는 프로필의 '최애'에서만
         const max = isWide(ctx.device) ? 8 : 3;
         const circles = ms.slice(0, max).map((m, i) => `<span class="fv" data-act="fav-member" data-i="${i}"><span class="fv-c">${m.photo ? `<i style="background-image:url('${esc(m.photo)}')"></i>` : '♥'}</span><small>${esc(m.name || '이름')}</small></span>`).join('');
-        return `<div class="w w-fav has-members ${img ? '' : 'noimg'}" data-w="fav" ${area}>${img ? bg(img) : ''}<span class="tag">${esc(w.label || LABEL.fav)}</span>
+        return `<div class="w w-fav has-members ${img ? '' : 'noimg'}" data-w="fav" ${area}>${img ? bg(img) : ''}<span class="tag" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>
           <div class="fv-wrap"><div class="fv-row">${circles}${ms.length > max ? `<span class="fv more" data-act="fav-edit"><span class="fv-c">+${ms.length - max}</span><small>더 보기</small></span>` : ''}<span class="fv add" data-act="fav-add"><span class="fv-c">＋</span><small>추가</small></span></div></div></div>`;
       }
       case 'photo': case 'goods': return photoCard(`w-${id}`);
@@ -100,11 +100,11 @@
         const playIco = ctx.now?.playing && ctx.now.title === w.title ? '❚❚' : '▶';
         if (isWide(ctx.device)) {
           return `<div class="w w-song" data-w="song" ${area}>
-            <div class="cover" style="width:44px;height:44px">${bg(img)}<span class="pbtn" data-act="song">${playIco}</span></div><span class="tag r">${esc(w.label || LABEL.song)}</span>
+            <div class="cover" style="width:44px;height:44px">${bg(img)}<span class="pbtn" data-act="song">${playIco}</span></div><span class="tag r" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>
             <div class="song-t">${esc(w.title || '곡 제목')}</div><div class="song-a">${esc(w.sub || '가수')}${w.n ? ` · ${w.n}번 재생` : ''}</div></div>`;
         }
         return `<div class="w w-song" data-w="song" ${area}>
-          <div class="cover" style="width:62px;height:62px">${bg(img)}</div><span class="tag r">${esc(w.label || LABEL.song)}</span>
+          <div class="cover" style="width:62px;height:62px">${bg(img)}</div><span class="tag r" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>
           <div class="song-t">${esc(w.title || '곡 제목')}</div><div class="song-a">${esc(w.sub || '가수')}${w.n ? ` · ${w.n}번 재생` : ''}</div>
           <div class="ctrls"><span data-act="song" class="tg">${playIco} 듣기</span></div></div>`;
       }
@@ -168,24 +168,34 @@
         const ico = (x) => (x.icon ? `<img src="${esc(x.icon)}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`);
         const max = 11;
         const tiles = f.items.slice(0, max).map((x, i) => `<span class="fd" data-act="fd-open" data-i="${i}" title="${esc(x.name)}">${ico(x)}<small>${esc(x.name)}</small></span>`).join('');
-        return `<div class="w w-folders" data-w="folders" ${area}><span class="tag">${esc(w.label || LABEL.folders)}</span>
+        return `<div class="w w-folders" data-w="folders" ${area}><span class="tag" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>
           ${f.available ? `<span class="tag r fd-all" data-act="fd-all">모두 보기 ${f.total ? `· ${f.total}개` : ''}</span>` : ''}
           <div class="fd-grid">${tiles}${f.available ? '<span class="fd add" data-act="folder-add"><i>＋</i><small>폴더 추가</small></span>' : ''}</div>
           ${f.available ? (f.items.length ? '' : '<div class="fd-hint">바탕화면이 비어 있어요</div>') : '<div class="fd-hint">노트북 앱에서는 내 바탕화면의 폴더·파일이 여기에 모여요</div>'}</div>`;
       }
 
       case 'off': {
-        const d = w.date ? new Date(w.date) : null;
-        const showPhoto = isWide(ctx.device) && !COMPACT_OFF[ctx.device];
-        return `<div class="w w-off ${showPhoto ? '' : 'compact'}" data-w="off" ${area}>
-          ${showPhoto ? `<div class="off-photo">${bg(img)}</div>` : ''}<span class="tag ${showPhoto ? '' : 'r'}">${esc(w.label || LABEL.off)}</span>
-          <div class="off-date" style="${d ? '' : 'opacity:.45'}"><div class="off-dow">${d ? '일월화수목금토'[d.getDay()] + '요일' : '요일'}</div>
-            <div class="off-num">${d ? d.getDate() : '—'}</div><div class="off-ym">${d ? `${d.getFullYear()}년 ${d.getMonth() + 1}월` : `${ctx.D.year}년 ○월`}</div></div>
-          <div class="off-ev"><i></i><span>${esc(w.title || '공연 이름')}</span></div></div>`;
+        // 일정·To do list 전용: 가장 가까운 일정 + ＋ 일정 추가 (사진 없음)
+        const items = (ctx.S.w?.off?.items || []).filter((x) => x.date || x.title).slice().sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const key = (x) => x.date ? new Date(`${x.date}T00:00:00`) : null;
+        const up = items.filter((x) => !x.done && (!x.date || key(x) >= today));
+        const next = up[0] || items.at(-1);
+        const d = next?.date ? key(next) : null;
+        const dd = d ? Math.round((d - today) / 864e5) : null;
+        const ddTxt = dd == null ? '' : dd === 0 ? 'D-DAY' : dd > 0 ? `D-${dd}` : '지난 일정';
+        const wide = isWide(ctx.device) && !COMPACT_OFF[ctx.device];
+        return `<div class="w w-off todo ${wide ? '' : 'compact'}" data-w="off" ${area}>
+          <span class="tag r" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span>
+          <span class="off-add" data-act="off-add" title="일정 추가">＋</span>
+          <div class="off-date" style="${d ? '' : 'opacity:.45'}"><div class="off-dow">${d ? '일월화수목금토'[d.getDay()] + '요일' : '일정'}${ddTxt ? ` · ${ddTxt}` : ''}</div>
+            <div class="off-num">${d ? d.getDate() : '—'}</div><div class="off-ym">${d ? `${d.getFullYear()}년 ${d.getMonth() + 1}월` : '＋로 일정을 추가해요'}</div></div>
+          <div class="off-ev ${next?.done ? 'done' : ''}"><i></i><span>${esc(next?.title || 'To do list')}</span></div>
+          ${next?.sub ? `<div class="off-sub">${esc(next.sub)}</div>` : ''}${up.length > 1 ? `<div class="off-more">외 ${up.length - 1}개</div>` : ''}</div>`;
       }
 
       case 'memo':
-        return `<div class="w w-memo" data-w="memo" ${area}><span class="tag">${esc(w.label || LABEL.memo)}</span><div class="memo-lines"></div>
+        return `<div class="w w-memo" data-w="memo" ${area}><span class="tag" data-act="label" data-i="${id}" title="눌러서 이름 바꾸기">${esc(w.label || LABEL[id])}</span><div class="memo-lines"></div>
           <div class="memo-t">${esc(w.title || '눌러서 적어 보세요')}</div><div class="memo-s">${esc(w.sub || '')}</div></div>`;
 
       case 'rank': {
