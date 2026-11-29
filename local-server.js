@@ -118,6 +118,69 @@
     }));
   }
 
+
+  // ───────────── 음악 사이트·유튜브 링크 → 곡 정보 ─────────────
+  // 유튜브 / 유튜브 뮤직 / Spotify / Apple Music 링크, 또는 멜론·지니 등에서 '공유'한 글
+  function parseYtTitle(raw, author) {
+    let t = String(raw || '').replace(/\[[^\]]*\]|【[^】]*】/g, ' ').replace(/\s+/g, ' ').trim();
+    let artist = '', title = '';
+    let m = t.match(/^(.*?)\s*['‘’"“”]([^'‘’"“”]+)['‘’"“”]/);
+    if (m && m[1].trim()) { artist = m[1]; title = m[2]; }
+    else if ((m = t.match(/^(.+?)\s+[-–_|]\s+(.+)$/))) { artist = m[1]; title = m[2]; }
+    else title = t;
+    title = title.replace(/\((?:official|mv|m\/v|music video|lyric|lyrics|audio|performance|dance|live|visualizer|teaser)[^)]*\)/gi, '')
+      .replace(/\b(official\s*(music\s*)?video|official\s*mv|m\/v|mv|music video|lyric video|performance video|special video|visualizer)\b/gi, '').replace(/\s+/g, ' ').trim();
+    artist = (artist || String(author || '').replace(/\s*-\s*Topic$/i, '').replace(/(official|vevo)$/i, '')).trim();
+    return { title: title || t, artist };
+  }
+  async function itunesTop(term) {
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term, entity: 'song', limit: '5', country: 'US' })}`);
+      const x = ((await r.json()).results || [])[0];
+      return x && { title: x.trackName, artist: x.artistName, album: x.collectionName, cover: x.artworkUrl100?.replace('100x100bb', '600x600bb'), preview: x.previewUrl, link: x.trackViewUrl };
+    } catch { return null; }
+  }
+  async function resolveLink(text) {
+    text = String(text || '').trim();
+    if (!text) throw new HttpError(400, '링크나 곡 이름을 넣어 주세요');
+    const url = (text.match(/https?:\/\/\S+/) || [])[0] || '';
+    // 유튜브 · 유튜브 뮤직: 영상 그대로 전곡 재생
+    const yt = text.match(/(?:youtube\.com\/(?:watch\?(?:[^ ]*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/);
+    if (yt) {
+      const id = yt[1];
+      let info = {};
+      try { info = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`)).json(); } catch {}
+      const { title, artist } = parseYtTitle(info.title, info.author_name);
+      const song = title ? await itunesTop(`${title} ${artist}`) : null; // 정사각형 앨범 커버 찾기
+      const same = song && norm(song.title).includes(norm(title).slice(0, 6));
+      return { title: title || '유튜브 영상', artist, cover: (same && song.cover) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, youtube: id, link: `https://www.youtube.com/watch?v=${id}`, videoTitle: info.title || '', source: 'youtube' };
+    }
+    // Spotify 링크
+    const sp = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/(\w+)/);
+    if (sp) {
+      let info = {};
+      try { info = await (await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`)).json(); } catch {}
+      const song = info.title ? await itunesTop(info.title) : null;
+      return { title: info.title || song?.title || 'Spotify 곡', artist: song?.artist || '', cover: info.thumbnail_url || song?.cover, preview: song?.preview, link: url, source: 'spotify-link' };
+    }
+    // Apple Music 링크
+    const am = url.match(/music\.apple\.com\/.*?(?:[?&]i=(\d+)|\/song\/[^/]+\/(\d+))/);
+    if (am) {
+      for (const country of ['KR', 'US']) {
+        const x = ((await (await fetch(`https://itunes.apple.com/lookup?id=${am[1] || am[2]}&country=${country}`)).json()).results || [])[0];
+        if (x) return { title: x.trackName, artist: x.artistName, cover: x.artworkUrl100?.replace('100x100bb', '600x600bb'), preview: x.previewUrl, link: url, source: 'apple' };
+      }
+    }
+    // 멜론·지니·벅스·FLO 등: 공유한 글 속 곡 이름으로 찾기
+    const q = text.replace(/https?:\/\/\S+/g, ' ').replace(/\[[^\]]*\]|【[^】]*】/g, ' ')
+      .replace(/(멜론|Melon|지니|Genie|벅스|Bugs|FLO|플로|바이브|VIBE|YouTube Music|유튜브 뮤직|에서 (들어|감상해|확인해) ?보세요|이 곡을|공유|노래|듣기)/gi, ' ').replace(/[-–|·•]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) throw new HttpError(400, '링크만으로는 곡을 찾지 못했어요. 곡 제목을 함께 넣어 주세요');
+    const song = await itunesTop(q);
+    if (!song) throw new HttpError(404, `'${q}' 곡을 찾지 못했어요`);
+    return { ...song, link: url || song.link, source: 'search' };
+  }
+
   // ───────────── 연동 ─────────────
   const ints = () => kvGet('integrations', {});
   async function saveInt(p, data) { const all = await ints(); all[p] = data; await kvSet('integrations', all); }
@@ -448,6 +511,7 @@
     if (p === '/api/integrations/spotify/sync') return { added: await syncSpotify() };
     if (p === '/api/now') return { now: await nowPlaying() };
     if (p === '/api/now/control' && M === 'POST') { const b = await body(); return control(b.action, b.playing); }
+    if (p === '/api/music/resolve') return resolveLink(Q.get('text'));
     if (p === '/api/music/search') {
       // 노래 검색 (Apple 음악 목록) — 올해의 노래 고르기용
       const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: Q.get('q') || '', entity: 'song', limit: '25', country: 'US' })}`);

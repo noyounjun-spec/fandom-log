@@ -339,6 +339,7 @@ function albumList() {
   return (W.album.tracks || []).map((t) => ({ ...t, artist: t.artist || W.album.sub, cover }));
 }
 async function playAt(list, i, from) {
+  if (YTP.track) ytStop();
   if (!list.length) return toast('재생할 노래가 없어요. 음악 앱을 연결해 보세요');
   for (let tries = 0; tries < list.length; tries++, i = (i + 1) % list.length) {
     const t = list[i];
@@ -425,6 +426,10 @@ function onDeskClick(e) {
   if (act) {
     e.stopPropagation();
     const a = act.dataset.act;
+    if (YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
+      if (a === 'toggle') ytToggle(); else if (a === 'prev') YTP.player?.seekTo(0, true); else toast('다음 곡은 유튜브 창에서 골라 주세요');
+      return;
+    }
     if (!P.now && EXT && ['toggle', 'prev', 'next'].includes(a)) {
       api('/api/now/control', { json: { action: a, playing: EXT.playing } }).then(() => setTimeout(pollNow, 700)).catch((err) => toast(err.message));
       return;
@@ -432,6 +437,7 @@ function onDeskClick(e) {
     if (a === 'toggle' && !P.now && musicScreen()) {
       // 고른 '올해의 노래' 미리듣기
       const W = Recap.merged(R, S);
+      if (W.song.youtube) return ytPlay({ title: W.song.title, artist: W.song.sub, cover: W.song.cover, youtube: W.song.youtube, link: W.song.link });
       return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
     }
     if (a === 'toggle') toggle();
@@ -445,6 +451,7 @@ function onDeskClick(e) {
   const w = e.target.closest('[data-w]');
   if (!w) return;
   if (w.dataset.w === 'song') return openSongChooser();
+  if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
   if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
   editWidget(w.dataset.w);
 }
@@ -514,6 +521,20 @@ async function editWidget(id) {
     body.innerHTML = '<p class="hint">많이 들은 아티스트와 월별 덕질 그래프는 내 기록에서 자동으로 계산돼요.</p>';
     body.append(field('위젯 이름', o.label || '', (v) => set('label', v), `placeholder="${Recap.LABEL.rank}" maxlength="16"`));
     return openSheet(Recap.LABEL.rank, body);
+  }
+  if (id === 'video') {
+    const yl = field('▶ 유튜브 링크 (직캠·무대 영상)', o.youtube ? `https://youtu.be/${o.youtube}` : '', () => {}, 'placeholder="https://youtu.be/..." inputmode="url"');
+    $('input', yl).onchange = async (e) => {
+      const v = e.target.value.trim();
+      if (!v) { delete o.youtube; delete o.cover; o.photo = null; return redrawSave(); }
+      try {
+        const t = await api(`/api/music/resolve?text=${encodeURIComponent(v)}`);
+        if (!t.youtube) return toast('유튜브 링크를 넣어 주세요');
+        Object.assign(o, { youtube: t.youtube, cover: t.thumb, photo: 0, title: o.title || t.videoTitle || t.title });
+        redrawSave(); toast('직캠을 넣었어요. 위젯을 누르면 재생돼요 ▶');
+      } catch (err) { toast(err.message); }
+    };
+    body.append(yl);
   }
   if (id !== 'memo') body.append(await photoPicker(o.photo ?? auto.photo ?? null, (v) => set('photo', v), id));
   const ph = { fav: ['최애 이름', '한줄 코멘트'], song: ['곡 제목', '가수'], album: ['앨범 제목', '아티스트'], off: ['공연 이름', ''], photo: ['한줄 코멘트', ''],
@@ -611,6 +632,11 @@ setInterval(updateProgress, 1000);
 
 // 지금 화면에 보여줄 재생 정보 (미리듣기 > 음악 앱)
 function currentNow() {
+  if (YTP.track) {
+    let progress = 0, duration = 0;
+    try { progress = (YTP.player?.getCurrentTime?.() || 0) * 1000; duration = (YTP.player?.getDuration?.() || 0) * 1000; } catch {}
+    return { title: YTP.track.title, artist: YTP.track.artist, cover: YTP.track.cover, playing: YTP.playing, source: 'youtube', progress, duration, canControl: true };
+  }
   if (P.now) return { title: P.now.title, artist: P.now.artist, cover: P.now.cover, playing: P.playing, source: 'preview', progress: P.audio.currentTime * 1000, duration: (P.audio.duration || 30) * 1000, canControl: true };
   if (EXT) return { ...EXT, progress: EXT.progress != null && EXT.playing ? Math.min(EXT.duration || Infinity, EXT.progress + (Date.now() - EXT.at)) : EXT.progress };
   return null;
@@ -642,9 +668,99 @@ function renderScreen(dev, opts = {}) {
   return { el: Recap.render(R, S, dev, { ...opts, theme, player: P.now ? P : null }), theme: theme || { wall: base[0], dark: base[2] } };
 }
 
+// ───────────── 유튜브 재생 (유튜브·유튜브 뮤직 링크는 전곡 재생) ─────────────
+// 유튜브 규칙에 맞게 영상이 작은 창으로 보이면서 재생되고, 바탕화면에는 곡·커버·재생 시간이 떠요
+const YTP = { player: null, ready: null, track: null, playing: false, big: false };
+function loadYouTube() {
+  return (YTP.ready ||= new Promise((res, rej) => {
+    window.onYouTubeIframeAPIReady = res;
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { YTP.ready = null; rej(new Error('유튜브를 불러오지 못했어요')); };
+    document.head.append(s);
+  }));
+}
+async function ytPlay(track) {
+  if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); }
+  YTP.track = track;
+  $('#yt-holder').classList.remove('hidden');
+  $('#yt-title').textContent = `${track.title}${track.artist ? ` · ${track.artist}` : ''}`;
+  try { await loadYouTube(); } catch (e) { toast(e.message); return; }
+  if (!YTP.player) {
+    YTP.player = new window.YT.Player('yt-player', {
+      videoId: track.youtube, width: '100%', height: '100%',
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1 },
+      events: {
+        onReady: (e) => e.target.playVideo(),
+        onStateChange: (e) => {
+          const wasPlaying = YTP.playing;
+          YTP.playing = e.data === window.YT.PlayerState.PLAYING;
+          if (wasPlaying !== YTP.playing) { redraw(); updateMediaSessionYT(); }
+        },
+        onError: () => toast('이 영상은 다른 곳에서 재생할 수 없게 막혀 있어요. 유튜브에서 열어 주세요'),
+      },
+    });
+  } else YTP.player.loadVideoById(track.youtube);
+  updateMediaSessionYT();
+  redraw(); desktopChanged();
+}
+function ytStop() {
+  try { YTP.player?.stopVideo(); } catch {}
+  Object.assign(YT, { track: null, playing: false });
+  $('#yt-holder').classList.add('hidden');
+  redraw(); desktopChanged();
+}
+function ytToggle() {
+  if (!YTP.player) return;
+  YTP.playing ? YTP.player.pauseVideo() : YTP.player.playVideo();
+}
+function updateMediaSessionYT() {
+  if (!('mediaSession' in navigator) || !YTP.track) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: YTP.track.title, artist: YTP.track.artist || '', album: '덕질로그', artwork: YTP.track.cover ? [{ src: YTP.track.cover, sizes: '600x600' }] : [] });
+}
+$('#yt-close').onclick = ytStop;
+$('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.toggle('big', YTP.big); };
+$('#yt-open').onclick = () => YTP.track && window.open(YTP.track.link || `https://www.youtube.com/watch?v=${YTP.track.youtube}`, '_blank');
+
+// 고른 곡 바로 틀기: 유튜브면 전곡, 아니면 30초 미리듣기
+function startTrack(t) {
+  if (t.youtube) return ytPlay(t);
+  if (YTP.track) ytStop();
+  if (t.preview || t.title) playAt([{ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link }], 0, 'song');
+}
+
+// 링크·공유 글로 곡 찾기
+async function resolveAndPick(text, { quiet = false } = {}) {
+  try {
+    const t = await api(`/api/music/resolve?text=${encodeURIComponent(text)}`);
+    closeSheet();
+    setSongFromTrack(t);
+    startTrack(t);
+    return t;
+  } catch (e) { if (!quiet) toast(e.message); return null; }
+}
+const MUSIC_SITES = [
+  ['YouTube', 'https://m.youtube.com/', '#ff0033'], ['YouTube Music', 'https://music.youtube.com/', '#ff0033'],
+  ['멜론', 'https://m.melon.com/', '#00cd3c'], ['Spotify', 'https://open.spotify.com/', '#1ed760'],
+  ['Apple Music', 'https://music.apple.com/kr/browse', '#fa2d48'], ['지니', 'https://www.genie.co.kr/', '#28a0ff'],
+];
+
+// 올해의 직캠 재생 창
+function openFancam() {
+  const v = Recap.merged(R, S).video;
+  if (YTP.playing) ytToggle(); // 음악은 잠깐 멈춤
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<div class="fancam"><iframe src="https://www.youtube.com/embed/${encodeURIComponent(v.youtube)}?autoplay=1&playsinline=1&rel=0"
+      title="${esc(v.title || '올해의 직캠')}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <button class="btn ghost" data-edit>직캠 바꾸기 · 꾸미기</button>`;
+  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('video'), 250); };
+  openSheet(`▶ ${v.title || '올해의 직캠'}`, box);
+}
+
 // ───────────── '올해의 노래' 고르기 (+ 버튼) ─────────────
 function setSongFromTrack(t, { toMusic = true } = {}) {
-  S.w.song = { title: t.title, sub: t.artist, cover: t.cover || null, preview: t.preview || null, link: t.link || null, photo: null };
+  S.w.song = { title: t.title, sub: t.artist, cover: t.cover || null, preview: t.preview || null, link: t.link || null, youtube: t.youtube || null, photo: 0 };
   S.theme = { src: 'song', style: 'art' }; // 배경은 그 노래 커버를 흐리게
   delete S.wall;
   if (toMusic) S.screen = 'music';
@@ -660,7 +776,12 @@ function openSongChooser(query = '') {
   const connected = me.integrations.spotify || me.integrations.lastfm;
   const recent = (R?.playlist || []).slice(0, 6);
   box.innerHTML = `
-    <button class="btn spotify" data-app>🎧 음악 앱에서 고르기</button>
+    <div class="field"><span>🔗 음악 사이트 · 유튜브에서 고르기</span>
+      <div class="site-row">${MUSIC_SITES.map(([n, u, c], i) => `<button data-site="${i}" style="--c:${c}">${n}</button>`).join('')}</div>
+      <p class="hint" style="margin:2px 0 0">사이트에서 노래를 고르고 <b>공유 → 링크 복사</b> 후 돌아와 아래에 붙여 넣으세요. (안드로이드는 <b>공유 → 덕질로그</b>를 누르면 바로 돼요)</p>
+      <div class="copy-row"><input data-link placeholder="링크 붙여넣기 (유튜브, 멜론, Spotify…)" inputmode="url"><button class="btn small" data-paste>📋 붙여넣기</button></div>
+    </div>
+    <button class="btn spotify" data-app>🎧 음악 앱에서 고르기 (Spotify 연결)</button>
     <p class="hint" style="margin:-6px 0 0">${connected ? '음악 앱에서 노래를 틀고 이 화면으로 돌아오면, 그 노래로 자동으로 바뀌어요.' : '음악 앱(Spotify 등)을 한 번 연결하면, 앱에서 노래를 틀고 돌아오기만 해도 자동으로 바뀌어요.'}</p>
     ${EXT ? `<div class="field"><span>지금 재생 중</span><div class="song-list" data-list="now">${songRow(EXT, 0)}</div></div>` : ''}
     <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
@@ -668,7 +789,7 @@ function openSongChooser(query = '') {
     ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
     <button class="btn ghost" data-edit>글자·사진 직접 바꾸기</button>`;
   let results = [];
-  const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => { setSongFromTrack(list[b.dataset.i]); closeSheet(); });
+  const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => { const t = list[b.dataset.i]; setSongFromTrack(t); closeSheet(); if (name !== 'now') startTrack(t); });
   bind('now', [EXT]); bind('recent', recent);
   const search = async () => {
     const q = $('input', box).value.trim();
@@ -679,6 +800,21 @@ function openSongChooser(query = '') {
     bind('search', results);
   };
   $('[data-search]', box).onclick = search;
+  const linkIn = $('[data-link]', box);
+  linkIn.onchange = () => linkIn.value.trim() && resolveAndPick(linkIn.value.trim());
+  linkIn.onkeydown = (e) => { if (e.key === 'Enter' && linkIn.value.trim()) resolveAndPick(linkIn.value.trim()); };
+  $('[data-paste]', box).onclick = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (!txt.trim()) return toast('복사한 링크가 없어요');
+      linkIn.value = txt.trim();
+      resolveAndPick(txt.trim());
+    } catch { linkIn.focus(); toast('입력칸을 길게 눌러 붙여넣기 해 주세요'); }
+  };
+  $$('[data-site]', box).forEach((b) => b.onclick = () => {
+    sessionStorage.setItem('pick-link', String(Date.now()));
+    window.open(MUSIC_SITES[b.dataset.site][1], '_blank');
+  });
   $('input', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 250); };
   $('[data-app]', box).onclick = () => {
@@ -691,8 +827,21 @@ function openSongChooser(query = '') {
   if (query) search();
 }
 // 음악 앱에 다녀오면: 그 사이 튼 노래로 바꾸기
+let lastClip = '';
 async function backFromMusicApp() {
   if (document.visibilityState !== 'visible') return;
+  const tl = Number(sessionStorage.getItem('pick-link') || 0);
+  if (tl && Date.now() - tl < 15 * 60e3) {
+    // 음악 사이트에서 '링크 복사'를 하고 돌아왔다면 바로 그 노래로 (브라우저가 허용할 때)
+    try {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt && txt !== lastClip && /https?:\/\//.test(txt)) {
+        lastClip = txt;
+        sessionStorage.removeItem('pick-link');
+        if (await resolveAndPick(txt, { quiet: true })) return;
+      }
+    } catch {}
+  }
   const t = Number(sessionStorage.getItem('pick-song') || 0);
   const now = await pollNow();
   if (t && Date.now() - t < 15 * 60e3 && now) {
@@ -709,7 +858,9 @@ async function handleShare() {
   const q = new URLSearchParams(location.search);
   if (!q.has('share_text') && !q.has('share_title') && !q.has('share_url')) return;
   history.replaceState(null, '', location.pathname + '#recap');
-  const raw = [q.get('share_title'), q.get('share_text')].filter(Boolean).join(' ');
+  const raw = [q.get('share_title'), q.get('share_text'), q.get('share_url')].filter(Boolean).join(' ');
+  const got = await resolveAndPick(raw, { quiet: true });
+  if (got) return;
   let query = raw.replace(/https?:\/\/\S+/g, '').replace(/\[[^\]]*\]|【[^】]*】|#\S+/g, '').replace(/(Spotify|YouTube Music|멜론|Melon|지니|FLO|에서 들어보세요|공유)/gi, '').replace(/\s+/g, ' ').trim();
   const link = q.get('share_url') || (raw.match(/https?:\/\/\S+/) || [])[0];
   if (!query && link && /open\.spotify\.com\/track/.test(link)) {
