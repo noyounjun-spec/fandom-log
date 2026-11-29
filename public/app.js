@@ -364,7 +364,17 @@ function toggle() {
   if (!P.now) return playAt(songList(), 0, 'song');
   P.audio.paused ? P.audio.play() : P.audio.pause();
 }
-const step = (d) => P.now ? playAt(P.list, (P.i + d + P.list.length) % P.list.length, P.from) : playAt(songList(), 0, 'song');
+// 다음·이전 곡: 한 곡만 틀던 중이면 '많이 들은 순' 목록에서 이어서
+function topList() { return (R.playlist || []).filter((x) => x.n).map((t) => ({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link })); }
+function step(d) {
+  if (!P.now) return playAt(songList(), 0, 'song');
+  if (P.list.length > 1) return playAt(P.list, (P.i + d + P.list.length) % P.list.length, P.from);
+  let list = topList();
+  if (list.length < 2) list = songList();
+  if (list.length < 2) return toast('다음 곡이 없어요. 노래를 더 담아 보세요');
+  const k = list.findIndex((t) => t.title === P.now.title);
+  return playAt(list, k < 0 ? 0 : (k + d + list.length) % list.length, 'top');
+}
 function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false }); redraw(); showNowBar(); desktopChanged(); }
 P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); };
 P.audio.onended = () => (P.from === 'queue' ? queueStep(1) : step(1));
@@ -463,7 +473,7 @@ function handleAct(a, i) {
     return;
   }
   if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
-  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; if (!t) return; pauseOtherApp(); toast(`♪ '${t.title}' 트는 중…`); return startTrack({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link, youtube: t.youtube }); }
+  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; if (!t) return; pauseOtherApp(); toast(`♪ '${t.title}' 트는 중…`); if (t.youtube) return startTrack(t); if (YTP.track) ytStop(); return playAt(topList(), Number(i), 'top'); }
   if (a === 'fav-member') return openFavMember(Number(i));
   if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
   if (a === 'fav-edit') return openFavCircles();
@@ -521,7 +531,6 @@ function onDeskClick(e) {
   if (w.dataset.w === 'album') return; // 음악 위젯은 ＋(커버)·＋ 담기·고르기 버튼으로만 고르기 화면
   if (w.dataset.w === 'song') return openSongChooser();
   if (w.dataset.w === 'folders') return editFolders();
-  if (w.dataset.w === 'fav') return openFavCircles();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
   if (view === 'live' && w.dataset.w === 'rank') return openSongPicker();
   editWidget(w.dataset.w);
@@ -654,13 +663,12 @@ function openFavCircles() {
           <input data-name="${i}" value="${esc(m.name || '')}" placeholder="아티스트 이름" maxlength="20">
           <button type="button" class="fv-del" data-del="${i}" aria-label="빼기">✕</button></div>`).join('')}
         <div class="fv-e"><button type="button" class="fv-c big add" data-add aria-label="최애 추가">＋</button><small>최애 추가</small></div></div>
-      <button class="btn ghost" data-bg>뒤의 큰 사진·글 바꾸기</button>`;
+`;
     $$('[data-photo]', box).forEach((b) => b.onclick = () => openFavMember(Number(b.dataset.photo)));
     $$('[data-name]', box).forEach((inp) => inp.oninput = () => { favMembers()[inp.dataset.name].name = inp.value.trim(); saveSettings(); redraw(); });
     $$('[data-del]', box).forEach((b) => b.onclick = () => { favMembers().splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
     $('[data-add]', box).onclick = () => { favMembers().push({ name: '' }); saveSettings(); redraw(); draw(); setTimeout(() => $$('[data-name]', box).at(-1)?.focus(), 50); };
     $('[data-pf]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('profile'), 250); };
-    $('[data-bg]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('fav'), 250); };
   };
   draw();
   openSheet('💕 내 최애', box);

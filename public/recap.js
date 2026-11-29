@@ -69,8 +69,8 @@
 
     switch (id) {
       case 'fav': {
-        const ms = w.members || [];
-        if (!ms.length) return photoCard('w-fav');
+        const ms = [];
+        if (!ms.length) return photoCard('w-fav'); // 최애 동그라미는 프로필의 '최애'에서만
         const max = isWide(ctx.device) ? 8 : 3;
         const circles = ms.slice(0, max).map((m, i) => `<span class="fv" data-act="fav-member" data-i="${i}"><span class="fv-c">${m.photo ? `<i style="background-image:url('${esc(m.photo)}')"></i>` : '♥'}</span><small>${esc(m.name || '이름')}</small></span>`).join('');
         return `<div class="w w-fav has-members ${img ? '' : 'noimg'}" data-w="fav" ${area}>${img ? bg(img) : ''}<span class="tag">${esc(w.label || LABEL.fav)}</span>
