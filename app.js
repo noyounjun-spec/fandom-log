@@ -68,7 +68,7 @@ async function boot() {
   await loadFavorites();
   route();
   await checkDesktop();
-  maybeDesktopSetup();
+  if (!IS_OVERLAY) maybeDesktopSetup();
   handleShare();
   startNowPolling();
   // 앱을 열 때마다 조용히 새로 들은 노래 가져오기
@@ -164,7 +164,6 @@ async function loadRecap() {
   $('#connect-banner').classList.toggle('hidden', !noMusic || !me.available.spotify || !!me.integrations.spotify);
   redraw();
 }
-$$('#screen-seg button').forEach((b) => b.onclick = () => { S.screen = b.dataset.s; redraw(); saveSettings(); });
 $('#year-select').onchange = (e) => { recapYear = Number(e.target.value); loadRecap(); };
 
 function currentTheme() {
@@ -198,7 +197,6 @@ function drawRecap() {
   $$('#group-seg button').forEach((b) => b.classList.toggle('on', b.dataset.g === meta.group));
   $('#device-chips').innerHTML = GROUPS[meta.group].map((d) => `<button data-d="${d}" class="${d === device ? 'on' : ''}">${Recap.DEVICES[d].name}</button>`).join('');
   $$('#device-chips button').forEach((b) => b.onclick = () => setDevice(b.dataset.d));
-  $$('#screen-seg button').forEach((b) => b.classList.toggle('on', b.dataset.s === (S.screen || 'auto')));
   renderBackgrounds();
 }
 addEventListener('resize', () => { if (R) redraw(); });
@@ -421,6 +419,15 @@ function openFullListen(t) {
 }
 
 // 위젯 누르면: 재생 버튼이면 음악, 아니면 편집
+// 고른 '올해의 노래' 듣기 (유튜브 링크면 전곡, 아니면 미리듣기). 이미 나오는 중이면 멈춤/재생
+function playChosen() {
+  const W = Recap.merged(R, S);
+  if (!W.song.title) return openSongChooser();
+  if (YTP.track && YTP.track.title === W.song.title) return ytToggle();
+  if (P.now && P.now.title === W.song.title) return toggle();
+  if (W.song.youtube) return ytPlay({ title: W.song.title, artist: W.song.sub, cover: W.song.cover, youtube: W.song.youtube, link: W.song.link });
+  return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
+}
 function onDeskClick(e) {
   const act = e.target.closest('[data-act]');
   if (act) {
@@ -434,23 +441,24 @@ function onDeskClick(e) {
       api('/api/now/control', { json: { action: a, playing: EXT.playing } }).then(() => setTimeout(pollNow, 700)).catch((err) => toast(err.message));
       return;
     }
-    if (a === 'toggle' && !P.now && musicScreen()) {
-      // 고른 '올해의 노래' 미리듣기
-      const W = Recap.merged(R, S);
-      if (W.song.youtube) return ytPlay({ title: W.song.title, artist: W.song.sub, cover: W.song.cover, youtube: W.song.youtube, link: W.song.link });
-      return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
-    }
+    if (a === 'pick') return openSongChooser();
+    if (a === 'song' || (a === 'toggle' && !P.now && !YTP.track && !EXT)) return playChosen();
     if (a === 'toggle') toggle();
     if (a === 'prev') step(-1);
     if (a === 'next') step(1);
-    if (a === 'album') P.from === 'album' && P.now ? toggle() : playAt(albumList(), 0, 'album');
+    if (a === 'album') {
+      if (P.from === 'album' && P.now) return toggle();
+      if (albumList().length) return playAt(albumList(), 0, 'album');
+      // 앨범 기록이 없으면 '올해의 노래', 그것도 없으면 고르기 창
+      return playChosen();
+    }
     if (a === 'shuffle') { const l = albumList().sort(() => Math.random() - 0.5); playAt(l, 0, 'album'); }
     if (a === 'track') playAt(albumList(), Number(act.dataset.i), 'album');
     return;
   }
   const w = e.target.closest('[data-w]');
   if (!w) return;
-  if (w.dataset.w === 'song') return openSongChooser();
+  if (w.dataset.w === 'song' || w.dataset.w === 'album') return openSongChooser();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
   if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
   editWidget(w.dataset.w);
@@ -642,7 +650,7 @@ function currentNow() {
   return null;
 }
 // 화면 모드: auto(재생 중이면 음악 화면) / widgets / music
-function musicScreen() { return S.screen === 'music' || (S.screen !== 'widgets' && !!currentNow()); }
+function musicScreen() { return false; } // 음악 화면은 '올해의 앨범' 위젯으로 합쳐졌어요
 function nowForScreen() {
   const n = currentNow();
   if (n) return n;
@@ -663,9 +671,11 @@ function renderScreen(dev, opts = {}) {
     const theme = artTheme(now.cover) || { wall: Recap.WALLS[7][0], dark: true };
     return { el: Recap.renderNowPlaying(R, S, dev, { ...opts, theme, now }), theme, music: true };
   }
-  const theme = currentTheme();
+  const now = currentNow();
+  // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로
+  const theme = (now?.cover && artTheme(now.cover)) || currentTheme();
   const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
-  return { el: Recap.render(R, S, dev, { ...opts, theme, player: P.now ? P : null }), theme: theme || { wall: base[0], dark: base[2] } };
+  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null }), theme: theme || { wall: base[0], dark: base[2] } };
 }
 
 // ───────────── 유튜브 재생 (유튜브·유튜브 뮤직 링크는 전곡 재생) ─────────────
@@ -763,7 +773,6 @@ function setSongFromTrack(t, { toMusic = true } = {}) {
   S.w.song = { title: t.title, sub: t.artist, cover: t.cover || null, preview: t.preview || null, link: t.link || null, youtube: t.youtube || null, photo: 0 };
   S.theme = { src: 'song', style: 'art' }; // 배경은 그 노래 커버를 흐리게
   delete S.wall;
-  if (toMusic) S.screen = 'music';
   saveSettings(); redraw();
   toast(`'${t.title}'(으)로 바꿨어요 🎵`);
 }
@@ -1206,6 +1215,25 @@ $('#install-btn').onclick = async () => {
   openSheet('앱으로 설치하기', `<ol class="steps">${steps.map((s) => `<li><span>${s}</span></li>`).join('')}</ol>`);
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+
+// ═════════════ 바탕화면에서 꾸미기 (노트북 앱: 바탕화면 아이콘·트레이·단축키로 열기) ═════════════
+const IS_OVERLAY = new URLSearchParams(location.search).has('overlay') && !!window.fandomDesktop;
+if (IS_OVERLAY) {
+  document.body.classList.add('overlay-mode');
+  $('#live-close').classList.remove('hidden');
+  const close = () => { closeSheet(); window.fandomDesktop.hideOverlay(); };
+  $('#live-close').onclick = close;
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('#sheet').classList.contains('open')) closeSheet(); else close();
+  });
+  // 다시 열 때마다 최신 내용으로 (다른 창에서 바꾼 것도 반영)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (view !== 'live') go('live'); else loadRecap();
+    toast('바탕화면을 바로 눌러 꾸며 보세요 · Esc를 누르면 닫혀요');
+  });
+}
 
 // ═════════════ 노트북 바탕화면 자동 적용 (덕질로그 연결 프로그램으로 열었을 때) ═════════════
 let DESKTOP = null, deskTimer = null, lastApply = 0, applying = false;

@@ -80,44 +80,50 @@
       }
 
       case 'song': {
-        // 재생 중이면 지금 나오는 곡을 보여줌 (실제 음악 위젯처럼)
-        const now = ctx.player?.now;
-        const t = now ? { title: now.title, sub: now.artist, n: null } : w;
-        const cimg = now ? imgUrl({ cover: now.cover }) : img;
-        const playIco = ctx.player?.playing ? '❚❚' : '▶';
-        const lbl = now ? '지금 재생 중' : (w.label || LABEL.song);
+        // '올해의 노래' (내가 고른 곡) — 지금 재생 중인 곡은 '올해의 앨범' 자리의 음악 플레이어에 떠요
+        const playIco = ctx.now?.playing && ctx.now.title === w.title ? '❚❚' : '▶';
         if (isWide(ctx.device)) {
           return `<div class="w w-song" data-w="song" ${area}>
-            <div class="cover" style="width:44px;height:44px">${bg(cimg)}<span class="pbtn" data-act="toggle">${playIco}</span></div><span class="tag r">${esc(lbl)}</span>
-            <div class="song-t">${esc(t.title || '곡 제목')}</div><div class="song-a">${esc(t.sub || '가수')}${t.n ? ` · ${t.n}번 재생` : ''}</div>
-            <div class="prog"><i></i></div></div>`;
+            <div class="cover" style="width:44px;height:44px">${bg(img)}<span class="pbtn" data-act="song">${playIco}</span></div><span class="tag r">${esc(w.label || LABEL.song)}</span>
+            <div class="song-t">${esc(w.title || '곡 제목')}</div><div class="song-a">${esc(w.sub || '가수')}${w.n ? ` · ${w.n}번 재생` : ''}</div></div>`;
         }
         return `<div class="w w-song" data-w="song" ${area}>
-          <div class="cover" style="width:62px;height:62px">${bg(cimg)}</div><span class="tag r">${esc(lbl)}</span>
-          <div class="song-t">${esc(t.title || '곡 제목')}</div><div class="song-a">${esc(t.sub || '가수')}${t.n ? ` · ${t.n}번 재생` : ''}</div>
-          <div class="prog"><i></i></div><div class="ctrls"><span data-act="prev">◀◀</span><span data-act="toggle" class="tg">${playIco}</span><span data-act="next">▶▶</span></div></div>`;
+          <div class="cover" style="width:62px;height:62px">${bg(img)}</div><span class="tag r">${esc(w.label || LABEL.song)}</span>
+          <div class="song-t">${esc(w.title || '곡 제목')}</div><div class="song-a">${esc(w.sub || '가수')}${w.n ? ` · ${w.n}번 재생` : ''}</div>
+          <div class="ctrls"><span data-act="song" class="tg">${playIco} 듣기</span></div></div>`;
       }
 
       case 'album': {
-        const max = isWide(ctx.device) ? 7 : 3;
+        // 음악 플레이어: 재생 중이면 그 곡(유튜브·Spotify·미리듣기), 아니면 '올해의 앨범'
+        const now = ctx.now;
+        const SRC = { spotify: 'Spotify에서 재생 중', lastfm: '지금 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중' };
+        const cimg = now ? imgUrl({ cover: now.cover }) : img;
+        const name = now ? now.title : (w.title || '앨범 제목');
+        const artist = now ? now.artist : (w.sub || '아티스트');
+        const kicker = `<div class="al-kick">${esc(now ? SRC[now.source] || '지금 재생 중' : (w.label || LABEL.album))}</div>`;
+        const fmt = (ms) => { const x = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(x / 60)}:${two(x % 60)}`; };
+        const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
+        const player = `<div class="mp">
+            <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now?.duration || 0) - (now?.progress || 0))}</span></div>
+            <div class="mp-ctrl"><span data-act="prev">◀◀</span><span data-act="${now ? 'toggle' : 'album'}" class="big">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span><span data-act="pick" class="mp-pick">🎵 음악 고르기</span></div></div>`;
+        const max = isWide(ctx.device) ? 4 : 0;
         const tracks = (w.tracks || []).slice(0, max);
-        const rows = Array.from({ length: max }, (_, i) => {
+        const rows = max ? Array.from({ length: max }, (_, i) => {
           const t = tracks[i];
-          const on = ctx.player?.now && t && ctx.player.now.title === t.title;
+          const on = now && t && now.title === t.title;
           return t ? `<li class="${i === 0 ? 'first' : ''} ${on ? 'playing' : ''}" data-act="track" data-i="${i}"><span class="no">${on ? '♪' : i === 0 ? '★' : i + 1}</span><span class="tt">${esc(t.title)}</span><span class="n">${t.n ? `${t.n}회` : ''}</span></li>`
             : `<li><span class="no">${i + 1}</span><span class="ghost" style="max-width:${55 + ((i * 37) % 35)}%"></span></li>`;
-        }).join('');
-        const kicker = `<div class="al-kick">${esc(w.label || LABEL.album)}</div>`;
+        }).join('') : '';
         if (isWide(ctx.device)) {
-          return `<div class="w w-album" data-w="album" ${area}>
+          return `<div class="w w-album ${now ? 'is-playing' : ''}" data-w="album" ${area}>
             <div class="al-side"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
-              <p>검색</p><p>홈</p><p>둘러보기</p><small>보관함</small><p>최근 추가</p><p>아티스트</p><p>앨범</p><p class="on">${ctx.D.year} 결산</p></div>
-            <div class="al-main"><div class="al-head"><div class="cover" style="width:104px;height:104px">${bg(img)}</div>
-              <div style="min-width:0;flex:1">${kicker}<div class="al-name">${esc(w.title || '앨범 제목')}</div><div class="al-art">${esc(w.sub || '아티스트')}</div>
-              <div class="al-btns"><span data-act="album">▶ 재생</span><span data-act="shuffle">⤨ 셔플</span></div></div></div><ul class="tracks">${rows}</ul></div></div>`;
+              <p>검색</p><p class="${now ? 'on' : ''}">지금 재생</p><p>둘러보기</p><small>보관함</small><p>최근 추가</p><p>아티스트</p><p class="${now ? '' : 'on'}">${ctx.D.year} 결산</p></div>
+            <div class="al-main"><div class="al-head"><div class="cover" style="width:104px;height:104px">${bg(cimg)}</div>
+              <div style="min-width:0;flex:1">${kicker}<div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div></div></div>
+              ${player}<ul class="tracks">${rows}</ul></div></div>`;
         }
-        return `<div class="w w-album" data-w="album" ${area}><div class="cover" style="width:122px;height:122px">${bg(img)}</div>
-          <div class="al-main">${kicker}<div class="al-name" style="display:flex;gap:8px;align-items:center"><span class="pbtn sm" data-act="album">${ctx.player?.playing && ctx.player?.from === 'album' ? '❚❚' : '▶'}</span><span style="overflow:hidden;text-overflow:ellipsis">${esc(w.title || '앨범 제목')}</span></div><div class="al-art">${esc(w.sub || '아티스트')}</div><ul class="tracks" style="margin-top:6px">${rows}</ul></div></div>`;
+        return `<div class="w w-album ${now ? 'is-playing' : ''}" data-w="album" ${area}><div class="cover" style="width:122px;height:122px">${bg(cimg)}</div>
+          <div class="al-main">${kicker}<div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div>${player}</div></div>`;
       }
 
       case 'off': {
@@ -192,7 +198,7 @@
 
   // theme: 자동 추천 배경 {wall, pen, dark, light} — 없으면 기본 배경 목록에서
   // live: 실제 배경화면 모드 — 진짜 기기의 상태바·독이 있으니 가짜 장식은 빼고 위젯만
-  function render(D, S, device, { theme, player, bare, live, noChrome } = {}) {
+  function render(D, S, device, { theme, player, bare, live, noChrome, now } = {}) {
     const [wall, pen, dark, light] = theme ? [theme.wall, theme.pen, theme.dark, theme.light] : WALLS[S.wall ?? 0] || WALLS[0];
     const el = document.createElement('div');
     el.className = `desk ${device} ${dark ? 'dark' : ''} ${light ? 'light-wall' : ''} ${live ? 'live' : ''}`;
@@ -200,7 +206,7 @@
     el.style.setProperty('--pen', pen);
     if (bare) return el; // 배경만
     const W = merged(D, S);
-    const ctx = { D, S, device, player };
+    const ctx = { D, S, device, player, now };
     el.innerHTML = `${live || noChrome ? '' : chromeFor(device, D)}<div class="grid">${Object.keys(LAYOUT[device]).map((id) => widget(id, W, ctx)).join('')}</div>`;
     return el;
   }
