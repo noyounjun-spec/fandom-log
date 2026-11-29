@@ -687,3 +687,12 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .fv-del { position: absolute; top: -4px; right: 6px; width: 24px; height: 24px; border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; cursor: pointer; }
 .crop-frame.round .crop-grid { border-radius: 50%; }
 .crop-frame.round { border-radius: 50%; }
+
+/* 프로필: 덕질한 날 · 최애 (최애를 누르면 동그라미 편집) */
+.pf-stats.two { grid-template-columns: 1fr 1fr; }
+.pf-stats [data-act] { cursor: pointer; border-radius: 12px; padding: 4px 0; transition: background .15s; }
+.pf-stats [data-act]:hover { background: rgba(255, 255, 255, .14); }
+.pf-fav span { opacity: .8 !important; }
+.seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(127, 127, 127, .14); }
+.seg-tabs button { border: 0; border-radius: 10px; padding: 10px; font: inherit; font-weight: 600; background: transparent; color: inherit; cursor: pointer; }
+.seg-tabs button.on { background: var(--card, #fff); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }

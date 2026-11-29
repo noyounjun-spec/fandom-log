@@ -463,13 +463,14 @@ function handleAct(a, i) {
     return;
   }
   if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
-  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; return t && startTrack({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link }); }
+  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; if (!t) return; pauseOtherApp(); toast(`♪ '${t.title}' 트는 중…`); return startTrack({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link, youtube: t.youtube }); }
   if (a === 'fav-member') return openFavMember(Number(i));
   if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
   if (a === 'fav-edit') return openFavCircles();
+  if (a === 'pf-days') return editWidget('profile');
   if (a === 'fd-open') return openDeskItem(Number(i));
   if (a === 'fd-all') return openHud(':desktop');
-  if (a === 'pl-play') return playQueueAt(Number(i));
+  if (a === 'pl-play') { pauseOtherApp(); return playQueueAt(Number(i)); }
   if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
   if (a === 'pl-edit') return editPlaylist();
   if (a === 'add-now') return openSongChooser('', { mode: 'add' });
@@ -646,7 +647,8 @@ function openFavCircles() {
   box.style.cssText = 'display:grid;gap:14px';
   const draw = () => {
     const ms = favMembers();
-    box.innerHTML = `<p class="hint" style="margin:0">동그라미를 눌러 <b>최애 사진</b>을 넣고, 아래에 <b>아티스트 이름</b>을 적어 주세요. ＋로 더 늘릴 수 있어요.</p>
+    box.innerHTML = `<div class="seg-tabs"><button type="button" data-pf>👤 프로필</button><button type="button" class="on">💕 최애</button></div>
+      <p class="hint" style="margin:0">＋를 누르면 동그라미가 생겨요. 동그라미를 눌러 <b>최애 사진</b>을 넣고, 아래에 <b>아티스트 이름</b>을 적어 주세요. ＋로 더 늘릴 수 있어요.</p>
       <div class="fv-edit">${ms.map((m, i) => `<div class="fv-e">
           <button type="button" class="fv-c big" data-photo="${i}" aria-label="사진 넣기">${m.photo ? `<i style="background-image:url('${esc(m.photo)}')"></i>` : '<span>＋<small>사진</small></span>'}</button>
           <input data-name="${i}" value="${esc(m.name || '')}" placeholder="아티스트 이름" maxlength="20">
@@ -657,6 +659,7 @@ function openFavCircles() {
     $$('[data-name]', box).forEach((inp) => inp.oninput = () => { favMembers()[inp.dataset.name].name = inp.value.trim(); saveSettings(); redraw(); });
     $$('[data-del]', box).forEach((b) => b.onclick = () => { favMembers().splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
     $('[data-add]', box).onclick = () => { favMembers().push({ name: '' }); saveSettings(); redraw(); draw(); setTimeout(() => $$('[data-name]', box).at(-1)?.focus(), 50); };
+    $('[data-pf]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('profile'), 250); };
     $('[data-bg]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('fav'), 250); };
   };
   draw();
@@ -734,10 +737,17 @@ async function editWidget(id) {
   body.style.cssText = 'display:grid;gap:14px';
   const redrawSave = () => { redraw(); saveSettings(); };
   if (id === 'profile') {
+    const seg = document.createElement('div');
+    seg.className = 'seg-tabs';
+    seg.innerHTML = '<button type="button" class="on">👤 프로필</button><button type="button" data-fav>💕 최애</button>';
+    $('[data-fav]', seg).onclick = () => { closeSheet(); setTimeout(openFavCircles, 250); };
+    body.append(seg);
     body.append(await photoPicker(S.avatar, (v) => { S.avatar = v; redrawSave(); }, 'profile'));
     body.append(field('닉네임', S.nick || R.nick, (v) => { S.nick = v; redrawSave(); }, 'maxlength="20"'));
     body.append(field('아이디', S.handle || '', (v) => { S.handle = v; redrawSave(); }, 'placeholder="@my.fandom.log" maxlength="24"'));
     body.append(field('올해 한마디', S.quote || '', (v) => { S.quote = v; redrawSave(); }, 'placeholder="올해도 행복했다" maxlength="30"'));
+    const sd = field('덕질 시작한 날 (이날부터 하루마다 +1)', (S.startDay || R.stats.startDate || '').slice(0, 10), (v) => { S.startDay = v || null; redrawSave(); }, `type="date" max="${new Date().toISOString().slice(0, 10)}"`);
+    body.append(sd);
     return openSheet('프로필', body);
   }
   const o = (S.w[id] ||= {});
@@ -852,8 +862,8 @@ async function desktopSpotifyNow() {
   const key = `${t.title}|${t.artist}`;
   // 앨범 커버가 안 오면 곡 이름으로 찾기 (기다리지 않고 뒤에서 찾고, 찾으면 바로 반영)
   if (!t.cover) {
-    if (coverCache[key] === undefined) {
-      coverCache[key] = null;
+    if (coverCache[key] === undefined || (coverCache[key] === null && Date.now() - (coverCache[key + '@'] || 0) > 30e3)) {
+      coverCache[key] = null; coverCache[key + '@'] = Date.now();
       api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`)
         .then((m) => { if (m?.cover) { coverCache[key] = m.cover; if (EXT?.id === key) { EXT.cover = m.cover; redraw(); desktopChanged(); } } }).catch(() => {});
     }
@@ -995,6 +1005,13 @@ $('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.to
 $('#yt-open').onclick = () => YTP.track && window.open(YTP.track.link || `https://www.youtube.com/watch?v=${YTP.track.youtube}`, '_blank');
 
 // 고른 곡 바로 틀기: 유튜브면 전곡, 아니면 30초 미리듣기
+// 노트북 앱: Spotify 등에서 나오던 곡은 멈추고 여기서 고른 곡 틀기 (소리 겹치지 않게)
+function pauseOtherApp() {
+  if (EXT?.playing && DESKTOP_SOURCES.includes(EXT.source) && window.fandomDesktop?.spotifyControl) {
+    window.fandomDesktop.spotifyControl('toggle').catch?.(() => {});
+    EXT = { ...EXT, playing: false };
+  }
+}
 function startTrack(t) {
   if (t.youtube) return ytPlay(t);
   if (YTP.track) ytStop();

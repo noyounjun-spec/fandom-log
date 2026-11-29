@@ -85,12 +85,13 @@
         const av = avUrl ? `<div class="bgimg" style="background-image:url('${esc(avUrl)}')"></div>` : esc([...nick][0] || '♥');
         const st = ctx.D.stats;
         const day0 = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
-        const days = st.startDate ? Math.max(1, Math.round((day0(Date.now()) - day0(st.startDate)) / 864e5) + 1) : st.days;
-        const favN = (ctx.S.w?.fav?.members || []).length || st.favCount;
+        const from = ctx.S.startDay || st.startDate;
+        const days = from ? Math.max(1, Math.round((day0(Date.now()) - day0(from)) / 864e5) + 1) : 1;
+        const favN = (ctx.S.w?.fav?.members || []).length;
         return `<div class="w w-profile" data-w="profile" ${area}>
           <div class="pf-top"><div class="avatar">${av}</div><div style="min-width:0">
             <div class="pf-nick">${esc(nick)}</div><div class="pf-handle">${esc(ctx.S.handle || '@my.fandom.log')}</div></div></div>
-          <div class="pf-stats"><div><b>${st.total.toLocaleString()}</b><span>기록</span></div><div><b>${days.toLocaleString()}</b><span>덕질한 날</span></div><div><b>${favN}</b><span>최애</span></div></div>
+          <div class="pf-stats two"><div data-act="pf-days"><b>${days.toLocaleString()}</b><span>덕질한 날</span></div><div class="pf-fav" data-act="fav-edit"><b>${favN}</b><span>최애 ＋</span></div></div>
           <div class="pf-quote"><span class="hl">${esc(ctx.S.quote || '올해 한마디')}</span></div></div>`;
       }
 

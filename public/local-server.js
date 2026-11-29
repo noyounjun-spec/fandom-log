@@ -87,19 +87,23 @@
   const norm = (s) => String(s || '').toLowerCase().replace(/\(.*?\)|\[.*?\]|feat\..*$/g, '').replace(/[^\p{L}\p{N}]/gu, '');
   async function itunesLookup(title, artist) {
     if (!title) return null;
-    const key = `m:${norm(title)}|${norm(artist)}`;
+    const key = `m2:${norm(title)}|${norm(artist)}`;
     const hit = await kvGet(key);
     if (hit && Date.now() - hit.at < (hit.data ? 30 : 3) * 864e5) return hit.data;
     let found = null, failed = false;
     const nt = norm(title), na = norm(artist).slice(0, 6);
     outer: for (const country of ['US', 'JP']) {
-      for (const term of [`${title} ${artist || ''}`, title]) {
+      for (const [k, term] of [`${title} ${artist || ''}`, title].entries()) {
         try {
           const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: term.trim(), entity: 'song', limit: '10', country })}`);
           if (!r.ok) { failed = true; continue; }
           const list = (await r.json()).results || [];
-          const best = list.find((x) => norm(x.trackName) === nt && (!na || norm(x.artistName).includes(na) || na.includes(norm(x.artistName).slice(0, 6))))
-            || list.find((x) => norm(x.trackName).includes(nt) && (!na || norm(x.artistName).includes(na)));
+          const artOk = (x) => !na || norm(x.artistName).includes(na) || na.includes(norm(x.artistName).slice(0, 6));
+          // 가수 이름까지 넣어 찾은 결과는 가수 이름이 한글/영어로 달라도(프로미스나인 = fromis_9) 곡 제목이 같으면 맞는 곡
+          const best = list.find((x) => norm(x.trackName) === nt && artOk(x))
+            || (k === 0 && artist && list.find((x) => norm(x.trackName) === nt))
+            || list.find((x) => norm(x.trackName).includes(nt) && artOk(x))
+            || (k === 0 && artist && list.find((x) => norm(x.trackName).includes(nt) || nt.includes(norm(x.trackName))));
           if (best) { found = { preview: best.previewUrl || null, cover: best.artworkUrl100?.replace('100x100bb', '600x600bb') || null, url: best.trackViewUrl }; break outer; }
         } catch { failed = true; }
       }
@@ -301,7 +305,6 @@
   async function startDate(all, favs) {
     const c = [];
     favs.forEach((f) => f.since && c.push(new Date(f.since)));
-    all.forEach((a) => c.push(new Date(a.occurred_at)));
     const pr = await kvGet('profile', {});
     if (pr.startedAt) c.push(new Date(pr.startedAt));
     const ok = c.filter((d) => !isNaN(d));
