@@ -200,6 +200,7 @@ function drawRecap() {
   $$('#group-seg button').forEach((b) => b.classList.toggle('on', b.dataset.g === meta.group));
   $('#device-chips').innerHTML = GROUPS[meta.group].map((d) => `<button data-d="${d}" class="${d === device ? 'on' : ''}">${Recap.DEVICES[d].name}</button>`).join('');
   $$('#device-chips button').forEach((b) => b.onclick = () => setDevice(b.dataset.d));
+  $('#live-banner').classList.toggle('hidden', !(DESKTOP?.liveSupported && !DESKTOP.wallpaper));
   renderBackgrounds();
 }
 addEventListener('resize', () => { if (R) redraw(); });
@@ -1511,7 +1512,7 @@ async function renderDeskPanel() {
   $('#hide-icons').checked = !!DESKTOP.hideIcons;
   $('#live-state').innerHTML = DESKTOP.liveWallpaper
     ? (DESKTOP.wallpaper ? '✅ 바탕화면에 연결됨 — 바탕화면을 눌러 보세요' : `⚠️ 바탕화면에 연결하지 못했어요${DESKTOP.liveError ? ` (${esc(DESKTOP.liveError)})` : ''}`) : '';
-  $('#live-log').classList.toggle('hidden', !DESKTOP.logPath);
+  $('#live-log').classList.toggle('hidden', !DESKTOP.liveSupported);
   $('#desk-folder').textContent = DESKTOP.folder;
 }
 $('#auto-wall').onchange = (e) => {
@@ -1524,7 +1525,21 @@ $('#autostart').onchange = async (e) => {
 };
 $('#live-wall').onchange = (e) => setLiveWallpaper(e.target.checked);
 $('#hide-icons').onchange = async (e) => { await window.fandomDesktop.setHideIcons(e.target.checked); toast(e.target.checked ? '바탕화면 아이콘을 숨겼어요 (내 바탕화면 위젯에 있어요)' : '바탕화면 아이콘을 다시 보여요'); };
-$('#live-log').onclick = () => window.fandomDesktop.openPath(DESKTOP.logPath).then((r) => !r?.ok && toast('아직 기록이 없어요'));
+$('#live-log').onclick = liveDiagnose;
+$('#live-banner-on').onclick = async () => { const r = await setLiveWallpaper(true, true); if (r?.ok) redraw(); else liveDiagnose(); };
+async function liveDiagnose() {
+  const st = (await deskBridge.status()) || {};
+  const log = (await window.fandomDesktop.liveLog?.()) || '(기록 없음)';
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<p class="hint" style="margin:0">켜짐: <b>${st.liveWallpaper ? '예' : '아니요'}</b> · 바탕화면 창: <b>${st.wallpaper ? '있음' : '없음'}</b>${st.liveError ? ` · 오류: <b>${esc(st.liveError)}</b>` : ''} · 앱 ${esc(st.version || '')}</p>
+    <p class="hint" style="margin:0">바탕화면을 몇 번 클릭한 뒤 이 창을 다시 열면, 클릭이 어디로 갔는지 아래에 기록돼요. <b>기록 복사</b>를 눌러 보내 주세요.</p>
+    <textarea readonly rows="12" style="font-family:monospace;font-size:11px">${esc(log)}</textarea>
+    <div class="actions" style="margin:0"><button class="btn" data-copy>기록 복사</button><button class="btn ghost" data-restart>다시 연결</button></div>`;
+  $('[data-copy]', box).onclick = () => { navigator.clipboard?.writeText(log); toast('기록을 복사했어요'); };
+  $('[data-restart]', box).onclick = async () => { toast('다시 연결하는 중…'); const r = await window.fandomDesktop.liveRestart(); toast(r?.ok ? '다시 연결했어요. 바탕화면을 눌러 보세요' : (r?.error || '연결하지 못했어요')); closeSheet(); };
+  openSheet('🔧 바탕화면 연결 진단', box);
+}
 $('#desk-apply').onclick = () => applyDesktopNow().catch(() => {});
 
 // ═════════════ 내 바탕화면 (노트북 바탕화면의 폴더·파일) + 자비스 스타일 폴더 스캔 ═════════════
@@ -1612,6 +1627,12 @@ window.fandomDesktop?.onAction?.(({ fn, args }) => {
 });
 if (IS_WALLPAPER) {
   document.body.classList.add('wallpaper-mode');
+  // '살아있는 바탕화면' 표시: 시계가 1분마다 바뀌면 진짜 바탕화면이 연결된 거예요 (그림이면 멈춰 있어요)
+  const badge = document.createElement('div');
+  badge.className = 'live-badge';
+  document.body.append(badge);
+  const tick = () => { const n = new Date(); badge.textContent = `● LIVE ${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`; };
+  tick(); setInterval(tick, 15000);
   // 바탕화면 창은 글자를 칠 수 없어서, 입력이 필요한 창은 '꾸미기' 창에서 열기
   const viaOverlay = (fn) => (...args) => window.fandomDesktop.sendAction('overlay', { fn, args });
   openSongChooser = viaOverlay('openSongChooser');
