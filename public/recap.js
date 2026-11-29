@@ -100,7 +100,8 @@
       case 'album': {
         // 큰 음악 위젯: 위는 지금 재생 중(없으면 '올해의 노래'), 아래는 내가 만드는 플레이리스트
         const now = ctx.now;
-        const SRC = { spotify: 'Spotify에서 재생 중', 'spotify-app': 'Spotify에서 재생 중', lastfm: 'Spotify·Last.fm에서 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중' };
+        const SRC = { spotify: 'Spotify에서 재생 중', 'spotify-app': 'Spotify에서 재생 중', lastfm: 'Spotify·Last.fm에서 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중',
+          browser: '브라우저에서 재생 중', melon: '멜론에서 재생 중', app: '지금 재생 중' };
         const song = W.song?.title ? W.song : W.album; // 고른 '올해의 노래', 없으면 많이 들은 앨범
         const cimg = now ? imgUrl({ cover: now.cover }) : imgUrl(song);
         const name = now ? now.title : (song?.title || '올해의 노래를 골라 보세요');
@@ -135,8 +136,8 @@
           </div>
           <div class="mp">
             <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now?.duration || 0) - (now?.progress || 0))}</span></div>
-            <div class="mp-ctrl"><span data-act="prev">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span>
-              ${now ? '<span data-act="add-now" class="mp-chip" title="플레이리스트에 추가">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 올해의 노래</span></div>
+            <div class="mp-ctrl"><span data-act="seek-back" class="sk" title="10초 뒤로">↺10</span><span data-act="prev" title="이전 곡">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big" title="재생/멈춤">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next" title="다음 곡">▶▶</span><span data-act="seek-fwd" class="sk" title="10초 앞으로">10↻</span>
+              <span class="mp-chips">${now ? '<span data-act="add-now" class="mp-chip" title="플레이리스트에 추가">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 고르기</span></span></div>
           </div>
           <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">나의 플레이리스트 ${pl.length}</span>
             ${tab === 'pl' ? `<span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}` : ''}</div>

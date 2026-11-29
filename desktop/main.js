@@ -19,6 +19,14 @@ const { execFile } = require('child_process');
 const runCmd = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 6000, windowsHide: true }, (err, out) => res(err ? '' : String(out).trim())));
 let lastSpotify = null;
 
+// 어떤 앱에서 나오는지 → 화면에 보여줄 이름
+function sourceOf(app = '') {
+  if (/spotify/i.test(app)) return 'spotify-app';
+  if (/melon/i.test(app)) return 'melon';
+  if (/chrome|msedge|firefox|whale|opera|brave/i.test(app)) return 'browser';
+  return 'app';
+}
+let mediaFailLogged = false;
 async function spotifyNow() {
   if (process.platform === 'darwin') {
     const out = await runCmd('osascript', ['-e', `if application "Spotify" is running then
@@ -31,38 +39,60 @@ end if
 return ""`]);
     if (!out) return null;
     const [title, artist, album, cover, state, pos, dur] = out.split('\t');
-    return { title, artist, album, cover: cover || null, playing: state === 'playing', progress: Number(String(pos).replace(',', '.')) * 1000, duration: Number(dur) };
+    return { title, artist, album, cover: cover || null, playing: state === 'playing', progress: Number(String(pos).replace(',', '.')) * 1000, duration: Number(dur), app: 'Spotify', source: 'spotify-app', canSeek: true };
   }
   if (process.platform === 'win32') {
-    // Windows의 Spotify 창 제목: 재생 중이면 "가수 - 곡 제목", 멈추면 "Spotify Free" 같은 글자
+    // 1) Windows 미디어 정보: 곡명·가수·진짜 앨범 커버·재생 시간 (Spotify, 브라우저의 유튜브·멜론 등)
+    try {
+      const m = await wallWin.media();
+      if (m && m.title) return { ...m, source: sourceOf(m.app) };
+      if (m === null) return null;
+    } catch (e) {
+      if (!mediaFailLogged) { mediaFailLogged = true; wlog(`미디어 정보 읽기 실패 → 창 제목으로: ${e.message}`); }
+    }
+    // 2) 예비: Spotify 창 제목 "가수 - 곡 제목" (한글이 깨지지 않게 UTF-8로)
     const title = await runCmd('powershell.exe', ['-NoProfile', '-Command',
-      "(Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle"]);
-    if (!title) return null; // Spotify가 꺼져 있음
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle"]);
+    if (!title) return null;
     const i = title.indexOf(' - ');
     if (i > 0 && !/^Spotify( Free| Premium)?$/i.test(title)) {
-      lastSpotify = { artist: title.slice(0, i), title: title.slice(i + 3), cover: null, playing: true };
+      lastSpotify = { artist: title.slice(0, i), title: title.slice(i + 3), cover: null, playing: true, source: 'spotify-app' };
       return lastSpotify;
     }
-    return lastSpotify ? { ...lastSpotify, playing: false } : null; // 멈춤: 마지막 곡을 '멈춤'으로
+    return lastSpotify ? { ...lastSpotify, playing: false } : null;
   }
-  // Linux: playerctl이 있으면 사용
+  // Linux: playerctl
   const out = await runCmd('playerctl', ['-p', 'spotify', 'metadata', '--format', '{{title}}\t{{artist}}\t{{mpris:artUrl}}\t{{status}}\t{{position}}\t{{mpris:length}}']);
   if (!out) return null;
   const [title, artist, cover, status, pos, len] = out.split('\t');
-  return { title, artist, cover: cover || null, playing: status === 'Playing', progress: Number(pos) / 1000, duration: Number(len) / 1000 };
+  return { title, artist, cover: cover || null, playing: status === 'Playing', progress: Number(pos) / 1000, duration: Number(len) / 1000, source: 'spotify-app', canSeek: true };
 }
 
-async function spotifyControl(action) {
+// 재생/멈춤 · 이전 · 다음 · 10초 이동(sec)
+async function spotifyControl(action, sec = 0) {
+  spCache.at = 0; // 바로 다시 확인
   if (process.platform === 'darwin') {
-    const cmd = { toggle: 'playpause', next: 'next track', prev: 'previous track' }[action];
+    const cmd = action === 'seek'
+      ? `set player position to ((player position) + (${Number(sec) || 0}))`
+      : { toggle: 'playpause', next: 'next track', prev: 'previous track' }[action];
     await runCmd('osascript', ['-e', `if application "Spotify" is running then tell application "Spotify" to ${cmd}`]);
-  } else if (process.platform === 'win32') {
-    // 키보드의 미디어 키(재생/멈춤·다음·이전)를 누른 것처럼
+    return { ok: true };
+  }
+  if (process.platform === 'win32') {
+    try {
+      const r = await wallWin.mctl(action, sec);
+      if (r === 'OK') return { ok: true };
+      wlog(`미디어 조작 ${action} ${sec}: ${r}`);
+      if (action === 'seek') return { ok: false, error: '이 앱은 10초 이동을 지원하지 않아요' };
+    } catch (e) { wlog(`미디어 조작 실패: ${e.message}`); }
+    if (action === 'seek') return { ok: false, error: '10초 이동을 하지 못했어요' };
+    // 예비: 키보드 미디어 키
     const key = { toggle: 179, next: 176, prev: 177 }[action];
     await runCmd('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`]);
-  } else {
-    await runCmd('playerctl', ['-p', 'spotify', { toggle: 'play-pause', next: 'next', prev: 'previous' }[action]]);
+    return { ok: true };
   }
+  const arg = action === 'seek' ? ['position', `${Math.abs(Number(sec) || 0)}${Number(sec) < 0 ? '-' : '+'}`] : [{ toggle: 'play-pause', next: 'next', prev: 'previous' }[action]];
+  await runCmd('playerctl', ['-p', 'spotify', ...arg]);
   return { ok: true };
 }
 
@@ -176,7 +206,7 @@ ipcMain.handle('desk:hide-icons', async (e, hide) => {
   if (wallWin) await wallWin.icons(!hide);
   return { ok: true, hideIcons: !!hide };
 });
-ipcMain.handle('desk:spotify-control', (e, action) => (fromUs(e) && ['toggle', 'next', 'prev'].includes(action) ? spotifyControl(action) : { ok: false }));
+ipcMain.handle('desk:spotify-control', (e, action, sec) => (fromUs(e) && ['toggle', 'next', 'prev', 'seek'].includes(action) ? spotifyControl(action, Math.max(-60, Math.min(60, Number(sec) || 0))) : { ok: false }));
 ipcMain.handle('desk:folders', (e) => (fromUs(e) ? defaultFolders() : []));
 ipcMain.handle('desk:open-folder', async (e, p) => {
   if (!fromUs(e) || typeof p !== 'string') return { ok: false };

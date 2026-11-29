@@ -204,7 +204,7 @@ function drawRecap() {
   renderBackgrounds();
 }
 addEventListener('resize', () => { if (R) redraw(); });
-function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') drawRecap(); }
+function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') drawRecap(); if (typeof applyHudTheme === 'function') applyHudTheme(); }
 function setDevice(d) { device = d; S.device = d; drawRecap(); saveSettings(); }
 $$('#group-seg button').forEach((b) => b.onclick = () => setDevice(GROUPS[b.dataset.g].includes(device) ? device : GROUPS[b.dataset.g][0]));
 
@@ -433,7 +433,29 @@ function playChosen() {
   return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
 }
 // 바탕화면 위젯 버튼 (재생·플레이리스트·폴더 등)
-const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffle', 'track', 'add-now'];
+const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffle', 'track', 'add-now', 'seek-back', 'seek-fwd', 'top-play'];
+const DESKTOP_SOURCES = ['spotify-app', 'browser', 'melon', 'app'];
+// 지금 나오는 곡을 sec초 이동 (유튜브·미리듣기·다른 앱 모두)
+async function seekBy(sec) {
+  if (YTP.track && YTP.player?.getCurrentTime) {
+    YTP.player.seekTo(Math.max(0, YTP.player.getCurrentTime() + sec), true);
+    return updateProgress();
+  }
+  if (P.now) {
+    P.audio.currentTime = Math.max(0, Math.min((P.audio.duration || 30) - 0.5, P.audio.currentTime + sec));
+    return updateProgress();
+  }
+  if (EXT && DESKTOP_SOURCES.includes(EXT.source) && window.fandomDesktop?.spotifyControl) {
+    // 화면은 바로 움직이고, 실제 앱에도 요청
+    if (EXT.progress != null) { EXT.progress = Math.max(0, (currentNow()?.progress || 0) + sec * 1000); EXT.at = Date.now(); updateProgress(); }
+    const r = await window.fandomDesktop.spotifyControl('seek', sec);
+    if (r && r.ok === false) toast(r.error || '이 앱은 10초 이동을 지원하지 않아요');
+    setTimeout(pollNow, 600);
+    return;
+  }
+  if (EXT) return toast('이 곡은 여기서 이동할 수 없어요 (노트북 앱에서 Spotify를 켜 주세요)');
+  toast('지금 나오는 노래가 없어요');
+}
 function handleAct(a, i) {
   // 살아있는 바탕화면이 켜져 있으면, 꾸미기 창에서 누른 재생은 바탕화면에서 틀기
   if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL() && PLAY_ACTS.includes(a)) {
@@ -451,10 +473,13 @@ function handleAct(a, i) {
   if (a === 'folder') return openFolderAt(Number(i));
   if (a === 'folder-add') return addFolder();
   if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
-  // Spotify 앱에서 나오는 곡: 노트북 앱이면 Spotify를 직접 조작 (프리미엄 필요 없음)
+  // 10초 뒤로 / 앞으로
+  if (a === 'seek-back' || a === 'seek-fwd') return seekBy(a === 'seek-fwd' ? 10 : -10);
+  // 다른 앱(Spotify·브라우저의 유튜브·멜론 등)에서 나오는 곡: 노트북 앱이면 바탕화면에서 바로 조작 (프리미엄 필요 없음)
   if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
-    if (EXT.source === 'spotify-app') {
-      window.fandomDesktop.spotifyControl(a).then(() => setTimeout(pollNow, 600));
+    if (DESKTOP_SOURCES.includes(EXT.source)) {
+      if (a === 'toggle') { EXT.playing = !EXT.playing; redraw(); } // 누르자마자 모양 바꾸기
+      window.fandomDesktop.spotifyControl(a).then((r) => { if (r && r.ok === false) toast(r.error || '조작하지 못했어요'); setTimeout(pollNow, 500); });
       return;
     }
     if (EXT.source === 'lastfm') return toast(window.fandomDesktop ? 'Spotify 앱을 켜 두면 여기서 바로 조작할 수 있어요' : '바탕화면에서 Spotify를 조작하려면 노트북 앱을 써 주세요');
@@ -770,7 +795,7 @@ async function desktopSpotifyNow() {
   // 커버가 없으면(Windows) 곡 이름으로 찾기
   const key = `${t.title}|${t.artist}`;
   if (!t.cover) t.cover = coverCache[key] ??= ((await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`).catch(() => ({}))).cover || null);
-  return { ...t, id: key, source: 'spotify-app', canControl: true, at: Date.now() };
+  return { ...t, id: key, source: t.source || 'spotify-app', canControl: true, at: Date.now() };
 }
 async function pollNow() {
   const local = !!window.fandomDesktop?.spotifyNow;
@@ -964,6 +989,13 @@ function queueIndexNow() {
 let statTimer;
 async function logPlay(t) {
   if (!t?.title) return;
+  // 같은 곡을 여러 창(바탕화면·꾸미기·메인)이 동시에 세지 않게: 1분 안의 같은 곡은 한 번만
+  const key = `${t.title}|${t.artist || ''}`;
+  try {
+    const last = JSON.parse(localStorage.getItem('last-play') || '{}');
+    if (last.key === key && Date.now() - last.at < 60e3) return;
+    localStorage.setItem('last-play', JSON.stringify({ key, at: Date.now() }));
+  } catch {}
   const fd = new FormData();
   fd.set('kind', 'music'); fd.set('title', t.title);
   if (t.artist) fd.set('artist', t.artist);
@@ -1698,9 +1730,9 @@ async function openHud(dir, { push = true } = {}) {
   const size = files.reduce((a, x) => a + (x.size || 0), 0);
   const EXT = { png: '🖼️', jpg: '🖼️', jpeg: '🖼️', gif: '🖼️', webp: '🖼️', mp4: '🎬', mov: '🎬', mp3: '🎵', wav: '🎵', m4a: '🎵', pdf: '📕', doc: '📝', docx: '📝', hwp: '📝', txt: '📄', xls: '📊', xlsx: '📊', ppt: '📽️', pptx: '📽️', zip: '📦', lnk: '🚀', exe: '🚀' };
   const hud = $('#hud');
-  hud.innerHTML = `<div class="hud-panel"><div class="hud-scan"></div>
+  hud.innerHTML = `<div class="hud-panel">
     <div class="hud-head"><div class="hud-ring">📁</div>
-      <div class="hud-title"><div class="hud-kick">FOLDER SCAN · 폴더 분석</div><div class="hud-name">${esc(r.name)}</div>
+      <div class="hud-title"><div class="hud-kick">내 폴더 <span class="hud-np"></span></div><div class="hud-name">${esc(r.name)}</div>
         <div class="hud-crumbs">${HUD.stack.map((c, i) => `<span data-crumb="${i}">${esc(c.name)}</span>`).join('<em>›</em>')}</div></div>
       <div class="hud-stats"><div><b>${dirs.length}</b><span>FOLDERS</span></div><div><b>${files.length}</b><span>FILES</span></div><div><b>${fmtSize(size)}</b><span>SIZE</span></div></div></div>
     <div class="hud-btns">${HUD.stack.length > 1 ? '<button class="hud-btn" data-back>← 뒤로</button>' : ''}
@@ -1709,6 +1741,7 @@ async function openHud(dir, { push = true } = {}) {
         ${!x.dir && ICONS.get(x.path) ? `<img src="${esc(ICONS.get(x.path))}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`}<b>${esc(x.name)}</b><small>${x.dir ? '폴더' : fmtSize(x.size || 0)}</small></div>`).join('')
       : '<div class="hud-empty">비어 있는 폴더예요</div>'}</div></div>`;
   hud.classList.add('open');
+  applyHudTheme();
   $$('.hud-item', hud).forEach((el) => el.onclick = async () => {
     const x = r.entries[el.dataset.i];
     if (x.dir) return openHud(x.path);
@@ -1729,6 +1762,24 @@ async function openHud(dir, { push = true } = {}) {
   });
 }
 function closeHud() { $('#hud').classList.remove('open'); HUD.stack = []; }
+// 지금 바탕화면 배경 (노래가 나오면 그 곡 커버를 흐리게, 아니면 고른 배경)
+function wallTheme() {
+  const now = currentNow();
+  const t = (now?.cover && artTheme(now.cover)) || currentTheme();
+  if (t) return t;
+  const b = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
+  return { wall: b[0], dark: !!b[2] };
+}
+function applyHudTheme() {
+  const hud = $('#hud');
+  if (!hud?.classList.contains('open')) return;
+  const t = wallTheme();
+  hud.style.setProperty('--hud-wall', t.wall);
+  hud.classList.toggle('dark', !!t.dark || !!currentNow()?.cover);
+  const n = currentNow();
+  const np = $('.hud-np', hud);
+  if (np) np.textContent = n?.title ? `· ♪ ${n.title}${n.artist ? ` — ${n.artist}` : ''}` : '';
+}
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#hud').classList.contains('open')) { e.stopImmediatePropagation(); closeHud(); } }, true);
 
 // ═════════════ 살아있는 바탕화면 (Windows: 바탕화면을 직접 눌러서 쓰기) ═════════════
