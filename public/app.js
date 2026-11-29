@@ -154,6 +154,7 @@ async function loadRecap() {
   R = await api(`/api/recap?year=${recapYear}`);
   S = R.settings || {};
   S.w ||= {};
+  offItems(); // 예전 오프 칸 → 일정 목록
   if (S.device && Recap.DEVICES[S.device]) device = S.device;
   // 처음엔 '자동 추천 배경'으로 시작 (노래 → 앨범 → 최애 → 사진 순서로 이미지가 있는 것 기준)
   if (S.theme === undefined && S.wall === undefined) {
@@ -208,11 +209,18 @@ function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') 
 function setDevice(d) { device = d; S.device = d; drawRecap(); saveSettings(); }
 $$('#group-seg button').forEach((b) => b.onclick = () => setDevice(GROUPS[b.dataset.g].includes(device) ? device : GROUPS[b.dataset.g][0]));
 
+let pushTimer;
 function saveSettings() {
   desktopChanged();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 400);
+  saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 200);
+  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL()) {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => window.fandomDesktop.sendAction('wallpaper', { fn: 'applySettings', args: [JSON.parse(JSON.stringify(S))] }), 60);
+  }
 }
+// 다른 창(꾸미기 창)에서 바꾼 꾸미기를 바로 그리기
+function applySettings(s) { if (!s || !R) return; S = s; S.w ||= {}; R.settings = S; redraw(); }
 
 // ───────────── 추천 배경: 고른 노래·사진의 색을 뽑아서 배경 만들기 ─────────────
 const themeCache = new Map();
@@ -478,6 +486,8 @@ function handleAct(a, i) {
   if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
   if (a === 'fav-edit') return openFavCircles();
   if (a === 'pf-days') return editWidget('profile');
+  if (a === 'label') return editLabel(i);
+  if (a === 'off-add') return openOffAdd();
   if (a === 'fd-open') return openDeskItem(Number(i));
   if (a === 'fd-all') return openHud(':desktop');
   if (a === 'pl-play') { pauseOtherApp(); return playQueueAt(Number(i)); }
@@ -532,6 +542,7 @@ function onDeskClick(e) {
   if (w.dataset.w === 'song') return openSongChooser();
   if (w.dataset.w === 'folders') return editFolders();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
+  if (w.dataset.w === 'off') return openSchedule();
   if (view === 'live' && w.dataset.w === 'rank') return openSongPicker();
   editWidget(w.dataset.w);
 }
@@ -649,6 +660,85 @@ async function openCropper(id, opts = {}) {
   requestAnimationFrame(() => requestAnimationFrame(start));
 }
 
+// ───────────── 위젯 이름(올해의 사진·올해의 직캠 …) 바꾸기 ─────────────
+function editLabel(id) {
+  const o = (S.w[id] ||= {});
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<label class="field"><span>위젯 이름</span><input maxlength="16" value="${esc(o.label || '')}" placeholder="${esc(Recap.LABEL[id] || '')}"></label>
+    <div class="btn-row"><button class="btn" data-ok>저장</button><button class="btn ghost" data-reset>원래 이름으로</button></div>`;
+  const inp = $('input', box);
+  const save = () => { const v = inp.value.trim(); if (v) o.label = v; else delete o.label; saveSettings(); redraw(); closeSheet(); };
+  inp.oninput = () => { o.label = inp.value.trim() || undefined; redraw(); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  $('[data-ok]', box).onclick = save;
+  $('[data-reset]', box).onclick = () => { delete o.label; saveSettings(); redraw(); closeSheet(); };
+  openSheet('✏️ 위젯 이름 바꾸기', box);
+  setTimeout(() => { inp.focus(); inp.select(); }, 60);
+}
+
+// ───────────── 일정 · To do list (올해의 오프 자리) ─────────────
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function offItems() {
+  const o = (S.w.off ||= {});
+  if (!o.items) { // 예전 한 칸짜리 일정은 목록으로 옮기기
+    o.items = [];
+    if (o.title || o.date) o.items.push({ id: Date.now(), date: (o.date || '').slice(0, 10), title: o.title || '', sub: o.sub || '', done: false });
+    delete o.title; delete o.date; delete o.sub; delete o.photo; delete o.crop; delete o.cropState;
+  }
+  return o.items;
+}
+function openOffAdd(editId) {
+  const items = offItems();
+  const it = items.find((x) => x.id === editId);
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<label class="field"><span>날짜</span><input type="date" data-k="date" value="${esc(it?.date || todayStr())}"></label>
+    <label class="field"><span>To do list</span><input data-k="title" maxlength="40" placeholder="예) 팬미팅 티켓팅, 콘서트 가기" value="${esc(it?.title || '')}"></label>
+    <label class="field"><span>한줄 코멘트</span><input data-k="sub" maxlength="60" placeholder="예) 저녁 8시 · 멜론티켓" value="${esc(it?.sub || '')}"></label>
+    <button class="btn" data-ok>${it ? '저장' : '＋ 일정 추가'}</button>
+    ${it ? '<button class="btn ghost" data-del>이 일정 지우기</button>' : ''}
+    <button class="btn ghost" data-list>📋 지금까지의 일정 보기</button>`;
+  const val = (k) => $(`[data-k=${k}]`, box).value.trim();
+  $('[data-ok]', box).onclick = () => {
+    if (!val('title') && !val('date')) return toast('할 일이나 날짜를 적어 주세요');
+    const x = { id: it?.id || Date.now(), date: val('date'), title: val('title'), sub: val('sub'), done: it?.done || false };
+    if (it) Object.assign(it, x); else items.push(x);
+    saveSettings(); redraw();
+    toast(it ? '일정을 고쳤어요' : `📅 '${x.title || x.date}' 일정을 추가했어요`);
+    openSchedule();
+  };
+  $('[data-k=title]', box).onkeydown = (e) => { if (e.key === 'Enter') $('[data-ok]', box).click(); };
+  if (it) $('[data-del]', box).onclick = () => { items.splice(items.indexOf(it), 1); saveSettings(); redraw(); openSchedule(); };
+  $('[data-list]', box).onclick = () => openSchedule();
+  openSheet(it ? '✏️ 일정 고치기' : '📅 일정 추가', box);
+  setTimeout(() => $('[data-k=title]', box).focus(), 60);
+}
+function openSchedule() {
+  const items = offItems();
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  const draw = () => {
+    const t = todayStr();
+    const sorted = items.slice().sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+    const up = sorted.filter((x) => !x.done && (!x.date || x.date >= t));
+    const past = sorted.filter((x) => x.done || (x.date && x.date < t)).reverse();
+    const fmt = (x) => { if (!x.date) return '날짜 없음'; const d = new Date(`${x.date}T00:00:00`); return `${d.getMonth() + 1}/${d.getDate()} (${'일월화수목금토'[d.getDay()]})`; };
+    const dday = (x) => { if (!x.date) return ''; const n = Math.round((new Date(`${x.date}T00:00:00`) - new Date(`${t}T00:00:00`)) / 864e5); return n === 0 ? 'D-DAY' : n > 0 ? `D-${n}` : ''; };
+    const row = (x) => `<li class="${x.done ? 'done' : ''}"><button type="button" class="td-chk" data-chk="${x.id}" aria-label="완료">${x.done ? '✓' : ''}</button>
+      <div class="td-main" data-edit="${x.id}"><b>${esc(x.title || '(할 일)')}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</div>
+      <span class="td-date">${fmt(x)}${dday(x) ? `<em>${dday(x)}</em>` : ''}</span></li>`;
+    box.innerHTML = `<button class="btn" data-add>＋ 일정 추가</button>
+      <div class="td-h">다가오는 일정 ${up.length}</div><ul class="td-list">${up.map(row).join('') || '<li class="td-empty">다가오는 일정이 없어요</li>'}</ul>
+      <div class="td-h">지금까지 한 일 · 지난 일정 ${past.length}</div><ul class="td-list">${past.map(row).join('') || '<li class="td-empty">아직 기록이 없어요</li>'}</ul>`;
+    $('[data-add]', box).onclick = () => openOffAdd();
+    $$('[data-chk]', box).forEach((b) => b.onclick = () => { const x = items.find((y) => y.id === Number(b.dataset.chk)); x.done = !x.done; saveSettings(); redraw(); draw(); });
+    $$('[data-edit]', box).forEach((b) => b.onclick = () => openOffAdd(Number(b.dataset.edit)));
+  };
+  draw();
+  openSheet(`📋 ${S.w.off?.label || Recap.LABEL.off} · 일정`, box);
+}
+
 // ───────────── 최애 동그라미: 사진 + 아티스트 이름, ＋로 늘리기 ─────────────
 const favMembers = () => ((S.w.fav ||= {}).members ||= []);
 function openFavCircles() {
@@ -668,7 +758,7 @@ function openFavCircles() {
     $$('[data-name]', box).forEach((inp) => inp.oninput = () => { favMembers()[inp.dataset.name].name = inp.value.trim(); saveSettings(); redraw(); });
     $$('[data-del]', box).forEach((b) => b.onclick = () => { favMembers().splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
     $('[data-add]', box).onclick = () => { favMembers().push({ name: '' }); saveSettings(); redraw(); draw(); setTimeout(() => $$('[data-name]', box).at(-1)?.focus(), 50); };
-    $('[data-pf]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('profile'), 250); };
+    $('[data-pf]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('profile'), 120); };
   };
   draw();
   openSheet('💕 내 최애', box);
@@ -686,7 +776,7 @@ async function openFavMember(i) {
     setTimeout(() => openCropper('fav', {
       src: url, ratio: 1, round: true, outMax: 480, state: m.src === v ? m.cropState : null, title: '⭕ 동그라미에 보일 부분',
       onSave: (crop, state) => { Object.assign(m, { photo: crop, src: v, cropState: state }); saveSettings(); redraw(); toast(`${m.name || '최애'} 사진을 넣었어요 💕`); setTimeout(openFavCircles, 250); },
-    }), 250);
+    }), 120);
   }, 'fav'));
   const back = document.createElement('button');
   back.className = 'btn ghost';
@@ -780,12 +870,17 @@ async function editWidget(id) {
     };
     body.append(yl);
   }
+  if (id === 'video') {
+    body.append(field('한줄 코멘트', o.sub ?? '', (v) => set('sub', v), 'placeholder="이 직캠 최고…" maxlength="60"'));
+    return openSheet(o.label || Recap.LABEL.video, body);
+  }
+  if (id === 'off') return openSchedule();
   if (id !== 'memo') body.append(await photoPicker(o.photo ?? auto.photo ?? null, (v) => { delete o.crop; delete o.cropState; set('photo', v); }, id));
   if (CROPPABLE.includes(id)) {
     const cb = document.createElement('button');
     cb.className = 'btn ghost';
     cb.textContent = '✂️ 사진 보일 부분 조정';
-    cb.onclick = () => { closeSheet(); setTimeout(() => openCropper(id), 250); };
+    cb.onclick = () => { closeSheet(); setTimeout(() => openCropper(id), 120); };
     body.append(cb);
   }
   const ph = { fav: ['최애 이름', '한줄 코멘트'], song: ['곡 제목', '가수'], album: ['앨범 제목', '아티스트'], off: ['공연 이름', ''], photo: ['한줄 코멘트', ''],
@@ -1050,7 +1145,7 @@ function openFancam() {
   box.innerHTML = `<div class="fancam"><iframe src="https://www.youtube.com/embed/${encodeURIComponent(v.youtube)}?autoplay=1&playsinline=1&rel=0"
       title="${esc(v.title || '올해의 직캠')}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
     <button class="btn ghost" data-edit>직캠 바꾸기 · 꾸미기</button>`;
-  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('video'), 250); };
+  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('video'), 120); };
   openSheet(`▶ ${v.title || '올해의 직캠'}`, box);
 }
 
@@ -1117,7 +1212,7 @@ function editPlaylist() {
       <button class="btn" data-add>＋ 노래 추가</button>`;
     $$('[data-up]', box).forEach((b) => b.onclick = () => { const i = Number(b.dataset.up); pl.splice(i - 1, 0, pl.splice(i, 1)[0]); saveSettings(); redraw(); draw(); });
     $$('[data-del]', box).forEach((b) => b.onclick = () => { pl.splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
-    $('[data-add]', box).onclick = () => { closeSheet(); setTimeout(() => openSongChooser('', { mode: 'add' }), 250); };
+    $('[data-add]', box).onclick = () => { closeSheet(); setTimeout(() => openSongChooser('', { mode: 'add' }), 120); };
   };
   draw();
   openSheet('🎵 나의 플레이리스트', box);
@@ -1235,7 +1330,7 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
     window.open(MUSIC_SITES[b.dataset.site][1], '_blank');
   });
   $('input[type=search]', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
-  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 250); };
+  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 120); };
   $('[data-app]', box).onclick = () => {
     if (!connected && !window.fandomDesktop) { closeSheet(); return go('settings'); }
     sessionStorage.setItem('pick-mode', mode);
@@ -1454,7 +1549,7 @@ let tlKind = '', tlCursor = null, tlTimer, tlLastDay = '';
 $('#tl-kinds').innerHTML = `<button class="on" data-k="">전체</button>` + Object.entries(KINDS).map(([k, [l, i]]) => `<button data-k="${k}">${i} ${l}</button>`).join('');
 $$('#tl-kinds button').forEach((b) => b.onclick = () => { tlKind = b.dataset.k; $$('#tl-kinds button').forEach((x) => x.classList.toggle('on', x === b)); loadTimeline(true); });
 $('#tl-fav').onchange = () => loadTimeline(true);
-$('#tl-search').oninput = () => { clearTimeout(tlTimer); tlTimer = setTimeout(() => loadTimeline(true), 250); };
+$('#tl-search').oninput = () => { clearTimeout(tlTimer); tlTimer = setTimeout(() => loadTimeline(true), 120); };
 $('#tl-more').onclick = () => loadTimeline(false);
 
 async function loadTimeline(reset) {
@@ -1888,7 +1983,7 @@ const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!
 const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
 // 다른 창에서 넘어온 일 처리
 window.fandomDesktop?.onAction?.(({ fn, args }) => {
-  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember }[fn];
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings }[fn];
   if (f) f(...(args || []));
 });
 if (IS_WALLPAPER) {
@@ -1907,6 +2002,9 @@ if (IS_WALLPAPER) {
   editFolders = viaOverlay('editFolders');
   openFavCircles = viaOverlay('openFavCircles');
   openFavMember = viaOverlay('openFavMember');
+  editLabel = viaOverlay('editLabel');
+  openSchedule = viaOverlay('openSchedule');
+  openOffAdd = viaOverlay('openOffAdd');
   applyWallpaper = viaOverlay('applyWallpaper');
 }
 
