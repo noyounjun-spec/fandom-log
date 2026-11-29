@@ -404,7 +404,8 @@ function buildTray() {
     { label: '덕질로그 열기', click: show },
     { label: '바탕화면에서 꾸미기', accelerator: SHORTCUT, click: openOverlay },
     { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); overlay?.loadURL(`${REMOTE}?overlay=1#live`); } },
-    ...(updateReady ? [{ label: `✨ 새 버전 v${updateReady.version} 설치하고 다시 시작`, click: () => installUpdate(true) }] : []),
+    ...(updateReady ? [{ label: `✨ 새 버전 v${updateReady.version} 설치하고 다시 시작`, click: () => installUpdate(true) }]
+      : [{ label: '업데이트 확인', click: () => checkAppUpdate(true) }]),
     { type: 'separator' },
     { label: `종료 (v${app.getVersion()})`, click: () => { quitting = true; app.quit(); } },
   ]));
@@ -416,7 +417,9 @@ function buildTray() {
 // Windows: electron-updater (설치 파일을 조용히 실행)
 // Mac: 서명 없는 앱이라 macOS 기본 업데이트를 못 써서, 새 dmg를 받아 응용 프로그램 폴더의 앱을 바꿔 끼워요
 const RELEASE = 'https://github.com/noyounjun-spec/fandom-log/releases/download/desktop-latest';
-let updateReady = null, checking = false, winUpdater = null;
+let updateReady = null, checking = false, winUpdater = null, lastManual = false;
+// 직접 '업데이트 확인'을 눌렀을 때 결과 알려 주기
+function tellUpdate(msg) { wlog(msg); if (lastManual) { lastManual = false; try { tray?.displayBalloon?.({ title: '덕질로그', content: msg }); } catch {} dialog.showMessageBox({ type: 'info', message: msg, buttons: ['확인'] }).catch(() => {}); } }
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 function markReady(version, extra = {}) {
   if (updateReady?.version === version) return;
@@ -425,9 +428,10 @@ function markReady(version, extra = {}) {
   buildTray();
   try { tray?.displayBalloon?.({ title: '덕질로그', content: `새 버전 v${version}이 준비됐어요. 쉬는 동안 자동으로 설치돼요.` }); } catch {}
 }
-async function checkAppUpdate() {
+async function checkAppUpdate(manual = false) {
   if (!app.isPackaged || checking || updateReady) return;
   checking = true;
+  lastManual = manual;
   try {
     if (process.platform === 'win32') {
       if (!winUpdater) {
@@ -437,20 +441,23 @@ async function checkAppUpdate() {
         winUpdater.autoInstallOnAppQuit = true; // 끌 때도 설치
         winUpdater.logger = { info: () => {}, warn: (m) => wlog(`업데이트: ${m}`), error: (m) => wlog(`업데이트 오류: ${m}`), debug: () => {} };
         winUpdater.on('update-downloaded', (i) => markReady(i.version));
+        winUpdater.on('update-not-available', () => tellUpdate(`최신 버전이에요 (v${app.getVersion()})`));
+        winUpdater.on('update-available', (i) => tellUpdate(`새 버전 v${i.version}을 받는 중이에요. 다 받으면 트레이 메뉴에 설치 버튼이 생겨요`));
         winUpdater.on('error', (e) => wlog(`업데이트 오류: ${e?.message || e}`));
       }
       await winUpdater.checkForUpdates();
     } else if (process.platform === 'darwin') {
       await checkMacUpdate();
     }
-  } catch (e) { wlog(`업데이트 확인 실패: ${e.message}`); }
+  } catch (e) { tellUpdate(`업데이트 확인 실패: ${e.message}`); }
   checking = false;
 }
 async function checkMacUpdate() {
   const r = await net.fetch(`${RELEASE}/latest-mac.json?t=${Date.now()}`, { cache: 'no-store' });
   if (!r.ok) return;
   const info = await r.json();
-  if (!info?.version || !newer(info.version, app.getVersion())) return;
+  if (!info?.version || !newer(info.version, app.getVersion())) return tellUpdate(`최신 버전이에요 (v${app.getVersion()})`);
+  tellUpdate(`새 버전 v${info.version}을 받는 중이에요. 다 받으면 트레이 메뉴에 설치 버튼이 생겨요`);
   const appPath = path.resolve(process.execPath, '..', '..', '..'); // …/덕질로그.app
   if (!appPath.endsWith('.app') || appPath.startsWith('/Volumes/')) return wlog('Mac 업데이트: 응용 프로그램 폴더에서 실행하지 않아 건너뜀');
   try { fs.accessSync(path.dirname(appPath), fs.constants.W_OK); } catch { return wlog('Mac 업데이트: 앱 폴더에 쓸 수 없어 건너뜀'); }
