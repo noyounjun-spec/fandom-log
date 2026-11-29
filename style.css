@@ -517,3 +517,45 @@ body.live-mode .wrap { padding: 0; max-width: none; }
   background: rgba(255,255,255,.45); color: #1d1d1f; cursor: pointer; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 #view-live.dark .live-close { background: rgba(255,255,255,.18); color: #fff; }
 @media (max-width: 500px) { .yt-holder:not(.big) { width: 176px; } .yt-head span { font-size: 10.5px; } }
+
+/* ═══════ 큰 음악 위젯 (올해의 노래 + 나의 플레이리스트) ═══════ */
+.w-music { padding: 14px 16px 10px; display: flex; flex-direction: column; border-radius: 22px; }
+.mu-head { display: flex; gap: 14px; align-items: flex-end; }
+.mu-cover { width: 104px; height: 104px; cursor: pointer; }
+.iphone .mu-cover, .android .mu-cover { width: 78px; height: 78px; }
+.mu-info { min-width: 0; flex: 1; }
+.mu-info .lights { margin: 0 0 18px; }
+.mp-chip { font-size: 10.5px; padding: 4px 10px; border-radius: 999px; background: var(--g-soft); color: var(--g-ink); white-space: nowrap; cursor: pointer; }
+.mp-ctrl .big + span + .mp-chip { margin-left: auto; }
+.mp-ctrl .mp-pick { margin-left: 0; }
+.mp-ctrl .big + span + .mp-pick { margin-left: auto; }
+.pl-head { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-bottom: 4px; font-size: 11.5px; border-bottom: 1px solid var(--g-line); }
+.pl-head b { font-weight: 500; } .pl-head > span:nth-child(2) { color: var(--g-sub); font-size: 10.5px; }
+.pl-head .mp-chip:first-of-type { margin-left: auto; }
+.pl { list-style: none; overflow: hidden; flex: 1; }
+.pl li { display: flex; align-items: center; gap: 8px; height: 31px; border-bottom: 1px solid var(--g-line); font-size: 11.5px; color: var(--g-sub); cursor: pointer; }
+.pl .no { width: 14px; text-align: center; flex: none; font-size: 10.5px; }
+.pl-c { width: 22px; height: 22px; border-radius: 5px; background: var(--g-soft) center / cover; flex: none; }
+.pl .tt { flex: 1; min-width: 0; color: var(--g-ink); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl .tt small { margin-left: 6px; color: var(--g-sub); font-weight: 300; font-size: 10.5px; }
+.pl .n { font-size: 10px; flex: none; }
+.pl li.playing .tt, .pl li.playing .no { color: #fa2d48; }
+.pl li.pl-empty, .pl li.pl-more { justify-content: center; border: none; color: var(--g-sub); font-size: 11px; height: 34px; }
+.iphone .pl li, .android .pl li { height: 25px; }
+.iphone .pl-head, .android .pl-head { margin-top: 8px; }
+.iphone .w-music, .android .w-music { padding: 12px 14px 8px; }
+
+/* ═══════ 내 폴더 ═══════ */
+.w-folders { padding: 36px 10px 8px; }
+.fd-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.fd { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px; border-radius: 10px; cursor: pointer; min-width: 0; }
+.fd:hover { background: var(--g-soft); }
+.fd i { font-style: normal; font-size: 28px; line-height: 1.1; }
+.fd.add i { font-size: 22px; width: 36px; height: 32px; display: grid; place-items: center; border-radius: 9px; border: 1.5px dashed var(--g-line); color: var(--g-sub); }
+.fd small { font-size: 10px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-hint { font-size: 10px; color: var(--g-sub); text-align: center; margin-top: 2px; }
+/* 오프 (작은 칸) */
+.w-off.compact { padding: 10px 10px 8px; }
+.w-off.compact .off-date { padding: 22px 2px 0; }
+.w-off.compact .off-num { font-size: 30px; }
+.w-off.compact .off-ym { display: none; }

@@ -18,19 +18,21 @@
   ];
 
   const LABEL = {
-    profile: '프로필', fav: '올해의 최애', song: '올해의 노래', album: '올해의 앨범', off: '올해의 오프',
-    photo: '올해의 사진', video: '올해의 직캠', goods: '올해의 굿즈', memo: '올해 최고의 순간', rank: '많이 들은 아티스트',
+    profile: '프로필', fav: '올해의 최애', song: '올해의 노래', album: '올해의 노래 · 플레이리스트', off: '올해의 오프',
+    photo: '올해의 사진', video: '올해의 직캠', goods: '올해의 굿즈', memo: '올해 최고의 순간', rank: '많이 들은 아티스트', folders: '내 폴더',
   };
 
   // 위젯 배치 (CSS grid-area: 줄시작 / 칸시작 / 줄끝 / 칸끝)
-  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/6', off: '4/6/6/7', song: '4/7/5/8', goods: '5/7/6/8', memo: '3/8/6/9' };
+  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/5/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/5', off: '5/5/6/6', folders: '5/6/6/8', memo: '3/8/6/9' };
   const LAYOUT = {
-    win: WIDE, tab: WIDE,
-    ipad: { profile: '1/1/2/3', fav: '1/3/3/5', song: '2/1/3/2', off: '2/2/3/3', album: '3/1/4/5', photo: '4/1/6/3', video: '4/3/5/5', goods: '5/3/6/4', memo: '5/4/6/5' },
-    mac: { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/6', off: '4/6/6/7', song: '4/7/5/8', goods: '5/7/6/8', memo: '3/8/6/9' },
-    iphone: { profile: '1/1/2/3', fav: '2/1/3/2', song: '2/2/3/3', album: '3/1/4/3', off: '4/1/5/2', photo: '4/2/5/3' },
-    android: { fav: '1/1/3/2', song: '1/2/2/3', off: '2/2/3/3', album: '3/1/4/3', profile: '4/1/5/3' },
+    mac: WIDE, win: WIDE,
+    tab: { ...WIDE, folders: undefined, goods: '5/6/6/8' }, // 갤럭시 탭은 폴더 대신 굿즈
+    ipad: { profile: '1/1/2/3', fav: '1/3/3/5', album: '2/1/4/3', off: '3/3/4/4', memo: '3/4/4/5', photo: '4/1/6/3', video: '4/3/6/5' },
+    iphone: { profile: '1/1/2/3', album: '2/1/4/3', fav: '4/1/5/2', photo: '4/2/5/3' },
+    android: { album: '1/1/3/3', fav: '3/1/4/2', photo: '3/2/4/3', profile: '4/1/5/3' },
   };
+  for (const l of Object.values(LAYOUT)) for (const k of Object.keys(l)) if (!l[k]) delete l[k];
+  const COMPACT_OFF = { mac: true, win: true, tab: true }; // 칸이 작아서 사진 없이
 
   const DOCK = [['💕', 'linear-gradient(160deg,#ffd6e4,#ff8fb4)'], ['🎵', 'linear-gradient(160deg,#ff7a95,#fa2d48)'], ['📷', 'linear-gradient(160deg,#cfe6ff,#7fb6f5)'],
     ['🎤', 'linear-gradient(160deg,#c9f2e3,#5ccfa6)'], ['🛍️', 'linear-gradient(160deg,#fff1b8,#f7c948)'], ['🎬', 'linear-gradient(160deg,#d9d2ff,#8f7cf0)'],
@@ -94,42 +96,56 @@
       }
 
       case 'album': {
-        // 음악 플레이어: 재생 중이면 그 곡(유튜브·Spotify·미리듣기), 아니면 '올해의 앨범'
+        // 큰 음악 위젯: 위는 지금 재생 중(없으면 '올해의 노래'), 아래는 내가 만드는 플레이리스트
         const now = ctx.now;
-        const SRC = { spotify: 'Spotify에서 재생 중', lastfm: '지금 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중' };
-        const cimg = now ? imgUrl({ cover: now.cover }) : img;
-        const name = now ? now.title : (w.title || '앨범 제목');
-        const artist = now ? now.artist : (w.sub || '아티스트');
-        const kicker = `<div class="al-kick">${esc(now ? SRC[now.source] || '지금 재생 중' : (w.label || LABEL.album))}</div>`;
+        const SRC = { spotify: 'Spotify에서 재생 중', 'spotify-app': 'Spotify에서 재생 중', lastfm: 'Spotify·Last.fm에서 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중' };
+        const song = W.song?.title ? W.song : W.album; // 고른 '올해의 노래', 없으면 많이 들은 앨범
+        const cimg = now ? imgUrl({ cover: now.cover }) : imgUrl(song);
+        const name = now ? now.title : (song?.title || '올해의 노래를 골라 보세요');
+        const artist = now ? now.artist : (song?.sub || '');
+        const kicker = now ? (SRC[now.source] || '지금 재생 중') : (W.song?.title ? '올해의 노래' : (W.album?.title ? '많이 들은 앨범' : '올해의 노래'));
         const fmt = (ms) => { const x = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(x / 60)}:${two(x % 60)}`; };
         const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
-        const player = `<div class="mp">
+        const pl = ctx.S.playlist || [];
+        const wide = isWide(ctx.device);
+        const maxRows = wide ? 7 : ctx.device === 'ipad' ? 4 : 3;
+        const rows = pl.slice(0, maxRows).map((t, i) => {
+          const on = now && ctx.queueIndex === i;
+          return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${i}"><span class="no">${on ? '♪' : i + 1}</span>
+            <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
+            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span></li>`;
+        }).join('');
+        const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">＋${pl.length - maxRows}곡 더 보기</li>` : '';
+        return `<div class="w w-album w-music ${now ? 'is-playing' : ''}" data-w="album" ${area}>
+          <div class="mu-head">
+            <div class="cover mu-cover" data-act="pick">${bg(cimg)}</div>
+            <div class="mu-info">${wide ? '<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>' : ''}
+              <div class="al-kick">${esc(kicker)}</div><div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div></div>
+          </div>
+          <div class="mp">
             <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now?.duration || 0) - (now?.progress || 0))}</span></div>
-            <div class="mp-ctrl"><span data-act="prev">◀◀</span><span data-act="${now ? 'toggle' : 'album'}" class="big">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span><span data-act="pick" class="mp-pick">🎵 음악 고르기</span></div></div>`;
-        const max = isWide(ctx.device) ? 4 : 0;
-        const tracks = (w.tracks || []).slice(0, max);
-        const rows = max ? Array.from({ length: max }, (_, i) => {
-          const t = tracks[i];
-          const on = now && t && now.title === t.title;
-          return t ? `<li class="${i === 0 ? 'first' : ''} ${on ? 'playing' : ''}" data-act="track" data-i="${i}"><span class="no">${on ? '♪' : i === 0 ? '★' : i + 1}</span><span class="tt">${esc(t.title)}</span><span class="n">${t.n ? `${t.n}회` : ''}</span></li>`
-            : `<li><span class="no">${i + 1}</span><span class="ghost" style="max-width:${55 + ((i * 37) % 35)}%"></span></li>`;
-        }).join('') : '';
-        if (isWide(ctx.device)) {
-          return `<div class="w w-album ${now ? 'is-playing' : ''}" data-w="album" ${area}>
-            <div class="al-side"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
-              <p>검색</p><p class="${now ? 'on' : ''}">지금 재생</p><p>둘러보기</p><small>보관함</small><p>최근 추가</p><p>아티스트</p><p class="${now ? '' : 'on'}">${ctx.D.year} 결산</p></div>
-            <div class="al-main"><div class="al-head"><div class="cover" style="width:104px;height:104px">${bg(cimg)}</div>
-              <div style="min-width:0;flex:1">${kicker}<div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div></div></div>
-              ${player}<ul class="tracks">${rows}</ul></div></div>`;
-        }
-        return `<div class="w w-album ${now ? 'is-playing' : ''}" data-w="album" ${area}><div class="cover" style="width:122px;height:122px">${bg(cimg)}</div>
-          <div class="al-main">${kicker}<div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div>${player}</div></div>`;
+            <div class="mp-ctrl"><span data-act="prev">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span>
+              ${now ? '<span data-act="add-now" class="mp-chip" title="플레이리스트에 추가">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 올해의 노래</span></div>
+          </div>
+          <div class="pl-head"><b>나의 플레이리스트</b><span>${pl.length}곡</span><span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}</div>
+          <ul class="pl">${rows || '<li class="pl-empty" data-act="pl-add">＋ 노래를 추가해서 나만의 플레이리스트를 만들어 보세요</li>'}${more}</ul>
+        </div>`;
+      }
+
+      case 'folders': {
+        // 내 폴더: 노트북 앱에서 누르면 그 폴더가 열려요
+        const f = ctx.folders || { list: [], available: false };
+        const list = f.list.slice(0, f.available ? 3 : 4); // 칸 하나에 한 줄
+        return `<div class="w w-folders" data-w="folders" ${area}><span class="tag">${esc(w.label || LABEL.folders)}</span>
+          <div class="fd-grid">${list.map((x, i) => `<span class="fd" data-act="folder" data-i="${i}" title="${esc(x.path || '')}"><i>📁</i><small>${esc(x.name)}</small></span>`).join('')}
+          ${f.available ? '<span class="fd add" data-act="folder-add"><i>＋</i><small>추가</small></span>' : ''}</div>
+          ${f.available ? '' : '<div class="fd-hint">노트북 앱에서 누르면 폴더가 열려요</div>'}</div>`;
       }
 
       case 'off': {
         const d = w.date ? new Date(w.date) : null;
-        const showPhoto = isWide(ctx.device);
-        return `<div class="w w-off" data-w="off" ${area}>
+        const showPhoto = isWide(ctx.device) && !COMPACT_OFF[ctx.device];
+        return `<div class="w w-off ${showPhoto ? '' : 'compact'}" data-w="off" ${area}>
           ${showPhoto ? `<div class="off-photo">${bg(img)}</div>` : ''}<span class="tag ${showPhoto ? '' : 'r'}">${esc(w.label || LABEL.off)}</span>
           <div class="off-date" style="${d ? '' : 'opacity:.45'}"><div class="off-dow">${d ? '일월화수목금토'[d.getDay()] + '요일' : '요일'}</div>
             <div class="off-num">${d ? d.getDate() : '—'}</div><div class="off-ym">${d ? `${d.getFullYear()}년 ${d.getMonth() + 1}월` : `${ctx.D.year}년 ○월`}</div></div>
@@ -198,7 +214,7 @@
 
   // theme: 자동 추천 배경 {wall, pen, dark, light} — 없으면 기본 배경 목록에서
   // live: 실제 배경화면 모드 — 진짜 기기의 상태바·독이 있으니 가짜 장식은 빼고 위젯만
-  function render(D, S, device, { theme, player, bare, live, noChrome, now } = {}) {
+  function render(D, S, device, { theme, player, bare, live, noChrome, now, queueIndex = -1, folders } = {}) {
     const [wall, pen, dark, light] = theme ? [theme.wall, theme.pen, theme.dark, theme.light] : WALLS[S.wall ?? 0] || WALLS[0];
     const el = document.createElement('div');
     el.className = `desk ${device} ${dark ? 'dark' : ''} ${light ? 'light-wall' : ''} ${live ? 'live' : ''}`;
@@ -206,7 +222,7 @@
     el.style.setProperty('--pen', pen);
     if (bare) return el; // 배경만
     const W = merged(D, S);
-    const ctx = { D, S, device, player, now };
+    const ctx = { D, S, device, player, now, queueIndex, folders };
     el.innerHTML = `${live || noChrome ? '' : chromeFor(device, D)}<div class="grid">${Object.keys(LAYOUT[device]).map((id) => widget(id, W, ctx)).join('')}</div>`;
     return el;
   }
