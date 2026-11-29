@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('fandomDesktop', {
   // 살아있는 바탕화면 (Windows)
   setLiveWallpaper: (on) => ipcRenderer.invoke('desk:live-wallpaper', !!on),
   setHideIcons: (hide) => ipcRenderer.invoke('desk:hide-icons', !!hide),
+  liveLog: () => ipcRenderer.invoke('desk:live-log'),
+  liveRestart: () => ipcRenderer.invoke('desk:live-restart'),
   // 창끼리 일 넘기기
   sendAction: (target, payload) => ipcRenderer.invoke('desk:send', target, payload),
   onAction: (cb) => ipcRenderer.on('fandom-action', (_e, payload) => cb(payload)),

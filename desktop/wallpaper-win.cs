@@ -27,7 +27,8 @@ public static class FandomWall
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr mod, uint thread);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
@@ -93,7 +94,8 @@ public static class FandomWall
         target = new IntPtr(hwnd);
         SetParent(target, worker);
         SetWindowPos(target, IntPtr.Zero, x, y, w, h, 0x0040 | 0x0004 | 0x0010); // 보이기 · 순서 유지 · 활성화 안 함
-        return "OK";
+        Emit("LOG attach worker=" + worker.ToString("X") + " (" + ClassOf(GetParent(worker)) + ") parent-now=" + GetParent(target).ToString("X") + " icons=" + (FindIconList() != IntPtr.Zero));
+        return GetParent(target) == worker ? "OK" : "ERR SetParent failed";
     }
     public static void Detach()
     {
@@ -116,6 +118,7 @@ public static class FandomWall
     // 한 줄씩: "EV M x y" 움직임 · "EV D x y" 누름 · "EV U x y" 뗌 · "EV W x y 휠값"  (x, y는 덕질로그 창 안의 실제 픽셀)
     static readonly object outLock = new object();
     static uint lastMove;
+    static int clicks;
     static void Emit(string line) { lock (outLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
     static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
     {
@@ -123,6 +126,7 @@ public static class FandomWall
         {
             MSLLHOOKSTRUCT s = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(MSLLHOOKSTRUCT));
             int msg = w.ToInt32();
+            if (msg == 0x0201 && clicks < 40) { clicks++; IntPtr under = WindowFromPoint(s.pt); Emit("LOG click at " + s.pt.X + "," + s.pt.Y + " on " + ClassOf(under) + " desktop=" + IsDesktop(under)); }
             if (IsDesktop(WindowFromPoint(s.pt)) || (leftDown && msg == 0x0202))
             {
                 POINT p = s.pt;
@@ -144,6 +148,7 @@ public static class FandomWall
             proc = new HookProc(OnMouse);
             hookThread = GetCurrentThreadId();
             hook = SetWindowsHookEx(14, proc, GetModuleHandle(null), 0); // 14 = 마우스(전체)
+            Emit(hook != IntPtr.Zero ? "LOG hook OK" : "LOG hook FAIL error=" + Marshal.GetLastWin32Error());
             MSG m;
             while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
             UnhookWindowsHookEx(hook);

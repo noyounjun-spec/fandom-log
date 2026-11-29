@@ -48,6 +48,10 @@
           <p class="desc">내 기록으로 자동으로 채워졌어요<br>위젯을 누르면 사진이랑 글을 바꿀 수 있어요</p>
         </header>
 
+        <div id="live-banner" class="banner hidden" style="border-color:#dbe6fb">
+          <div><b>🖱️ 실제 바탕화면에서 바로 누르기</b><p>지금은 이 창 안에서만 눌러져요. 켜면 노트북 바탕화면에서 바로 노래·폴더를 누를 수 있어요</p></div>
+          <button class="btn" id="live-banner-on">켜기</button>
+        </div>
         <div id="connect-banner" class="banner hidden">
           <div>
             <b>음악 기록이 아직 없어요</b>
@@ -174,7 +178,7 @@
             <label class="switch-row"><input type="checkbox" id="live-wall"><span class="sw"></span><span>바탕화면을 직접 눌러서 쓰기 <small>(살아있는 바탕화면)</small></span></label>
             <label class="switch-row"><input type="checkbox" id="hide-icons"><span class="sw"></span><span>바탕화면 아이콘 숨기기 <small>('내 바탕화면' 위젯에 모아 보기)</small></span></label>
             <p class="hint" id="live-state" style="margin:4px 0"></p>
-            <button class="btn ghost small hidden" id="live-log">문제 기록 열기</button>
+            <button class="btn ghost small hidden" id="live-log">🔧 바탕화면 연결 진단</button>
           </div>
           <button class="btn" id="desk-apply" style="margin-top:12px">지금 바탕화면에 적용</button>
           <p class="hint" style="margin:10px 0 0">바탕화면 이미지 저장 위치: <code id="desk-folder"></code></p>

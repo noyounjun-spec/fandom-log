@@ -154,6 +154,17 @@ function sendTo(target, payload) {
   else if (target === 'main' && win) win.webContents.send('fandom-action', payload);
 }
 ipcMain.handle('desk:send', (e, target, payload) => { if (fromUs(e)) sendTo(target, payload); });
+ipcMain.handle('desk:live-log', (e) => {
+  if (!fromUs(e)) return '';
+  try { return fs.readFileSync(LOG(), 'utf8').split('\n').slice(-60).join('\n'); } catch { return ''; }
+});
+ipcMain.handle('desk:live-restart', async (e) => {
+  if (!fromUs(e)) return { ok: false };
+  wlog('--- 다시 연결 ---');
+  await stopLiveWallpaper();
+  prefs.liveWallpaper = true; savePrefs();
+  return startLiveWallpaper();
+});
 ipcMain.handle('desk:live-wallpaper', async (e, on) => {
   if (!fromUs(e)) return { ok: false };
   prefs.liveWallpaper = !!on; savePrefs();
@@ -282,6 +293,7 @@ async function startLiveWallpaper() {
   wall.on('closed', () => { wall = null; });
   await new Promise((r) => wall.once('ready-to-show', r));
   wall.showInactive();
+  wlog('바탕화면 창 만듦');
   if (!wallWin) return { ok: true }; // 개발용
   try {
     const hwnd = wall.getNativeWindowHandle();
@@ -327,6 +339,9 @@ const base = () => (usingLocal ? LOCAL : REMOTE);
 
 app.whenReady().then(async () => {
   loadPrefs();
+  // 예전 화면 파일이 남아 있지 않게 (화면은 항상 웹사이트의 최신 버전)
+  try { await require('electron').session.defaultSession.clearCache(); } catch {}
+  wlog(`앱 시작 v${app.getVersion()} ${process.platform} ${require('os').release()}`);
   try { await startServer({ port: PORT }); } catch (e) { if (e.code !== 'EADDRINUSE') console.error(e); }
   const img = nativeImage.createFromPath(ICON).resize({ width: process.platform === 'darwin' ? 18 : 16 });
   tray = new Tray(img);

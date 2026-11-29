@@ -609,3 +609,5 @@ body.live-mode .wrap { padding: 0; max-width: none; }
 .hud-item small { font-size: 10px; color: rgba(205,246,255,.55); }
 .hud-empty { padding: 40px; text-align: center; color: rgba(205,246,255,.6); }
 @media (max-width: 720px) { .hud-stats { display: none; } .hud-head { padding: 18px; } .hud-grid { padding: 14px 18px 20px; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); } }
+.live-badge { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 30; font-size: 11px; letter-spacing: .08em; padding: 4px 10px; border-radius: 999px;
+  background: rgba(0,0,0,.28); color: #fff; pointer-events: none; }

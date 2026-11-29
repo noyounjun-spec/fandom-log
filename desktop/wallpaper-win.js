@@ -45,6 +45,7 @@ function start() {
         buf = buf.slice(i + 1);
         if (line === 'READY') { clearTimeout(timer); resolve(); }
         else if (line.startsWith('EV ')) onEvent(line.slice(3));
+        else if (line.startsWith('LOG ')) onLog(line.slice(4));
         else if (line) waiting.shift()?.(line);
       }
     });
