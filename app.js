@@ -214,7 +214,7 @@ function saveSettings() {
   desktopChanged();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 200);
-  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL()) {
+  if (toWall()) {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => window.fandomDesktop.sendAction('wallpaper', { fn: 'applySettings', args: [JSON.parse(JSON.stringify(S))] }), 60);
   }
@@ -350,6 +350,7 @@ function albumList() {
 }
 async function playAt(list, i, from) {
   if (YTP.track) ytStop();
+  pbClaim(); pauseOtherApp();
   if (!list.length) return toast('재생할 노래가 없어요. 음악 앱을 연결해 보세요');
   for (let tries = 0; tries < list.length; tries++, i = (i + 1) % list.length) {
     const t = list[i];
@@ -375,6 +376,7 @@ function toggle() {
 // 다음·이전 곡: 한 곡만 틀던 중이면 '많이 들은 순' 목록에서 이어서
 function topList() { return (R.playlist || []).filter((x) => x.n).map((t) => ({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link })); }
 function step(d) {
+  if (d > 0 && playUpNext()) return;
   if (!P.now) return playAt(songList(), 0, 'song');
   if (P.list.length > 1) return playAt(P.list, (P.i + d + P.list.length) % P.list.length, P.from);
   let list = topList();
@@ -384,8 +386,8 @@ function step(d) {
   return playAt(list, k < 0 ? 0 : (k + d + list.length) % list.length, 'top');
 }
 function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false }); redraw(); showNowBar(); desktopChanged(); }
-P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); };
-P.audio.onended = () => (P.from === 'queue' ? queueStep(1) : step(1));
+P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); pbState(); };
+P.audio.onended = () => playUpNext() || (P.from === 'queue' ? queueStep(1) : step(1));
 P.audio.ontimeupdate = updateProgress;
 function updateProgress() {
   const n = typeof currentNow === 'function' && R ? currentNow() : null;
@@ -476,10 +478,13 @@ async function seekBy(sec) {
 }
 function handleAct(a, i) {
   // 살아있는 바탕화면이 켜져 있으면, 꾸미기 창에서 누른 재생은 바탕화면에서 틀기
-  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL() && PLAY_ACTS.includes(a)) {
+  if (toWall() && PLAY_ACTS.includes(a) && a !== 'add-now') {
     window.fandomDesktop.sendAction('wallpaper', { fn: 'handleAct', args: [a, i] });
     return;
   }
+  // 다른 창·탭에서 나오는 곡 → 그 창에게 조작 부탁
+  if (!localNow() && remoteNow() && ['toggle', 'prev', 'next', 'seek-back', 'seek-fwd'].includes(a)) return pbSend({ t: 'ctl', a, i });
+  if (a === 'next' && UPNEXT.length) return playUpNext();
   if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
   if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; if (!t) return; pauseOtherApp(); toast(`♪ '${t.title}' 트는 중…`); if (t.youtube) return startTrack(t); if (YTP.track) ytStop(); return playAt(topList(), Number(i), 'top'); }
   if (a === 'fav-member') return openFavMember(Number(i));
@@ -493,7 +498,7 @@ function handleAct(a, i) {
   if (a === 'pl-play') { pauseOtherApp(); return playQueueAt(Number(i)); }
   if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
   if (a === 'pl-edit') return editPlaylist();
-  if (a === 'add-now') return openSongChooser('', { mode: 'add' });
+  if (a === 'add-now') return openSongChooser('', { mode: 'next' });
   if (a === 'folder') return openFolderAt(Number(i));
   if (a === 'folder-add') return addFolder();
   if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
@@ -985,6 +990,9 @@ async function pollNow() {
     const trackChanged = (now?.id || null) !== (EXT?.id || null);
     const coverChanged = !trackChanged && (now?.cover || null) !== (EXT?.cover || null); // 커버가 조금 늦게 도착
     const stateChanged = !!now?.playing !== !!EXT?.playing;
+    if (now?.playing && (trackChanged || !EXT?.playing) && DESKTOP_SOURCES.includes(now.source) && (P.playing || YTP.playing) && Date.now() - pausedOtherAt > 4000) {
+      if (P.now) stopMusic(); if (YTP.track) ytStop();
+    }
     EXT = now;
     if (trackChanged || stateChanged || coverChanged) { redraw(); if (trackChanged || coverChanged) desktopChanged(); }
     if (trackChanged && now?.playing) logPlay(now); // 들은 횟수 → 많이 들은 아티스트
@@ -1012,6 +1020,8 @@ function currentNow() {
     return { title: YTP.track.title, artist: YTP.track.artist, cover: YTP.track.cover, playing: YTP.playing, source: 'youtube', progress, duration, canControl: true };
   }
   if (P.now) return { title: P.now.title, artist: P.now.artist, cover: P.now.cover, playing: P.playing, source: 'preview', progress: P.audio.currentTime * 1000, duration: (P.audio.duration || 30) * 1000, canControl: true };
+  const rn = remoteNow();
+  if (rn) return rn;
   if (EXT) return { ...EXT, progress: EXT.progress != null && EXT.playing ? Math.min(EXT.duration || Infinity, EXT.progress + (Date.now() - EXT.at)) : EXT.progress };
   return null;
 }
@@ -1064,6 +1074,7 @@ function loadYouTube() {
   }));
 }
 async function ytPlay(track) {
+  pbClaim(); pauseOtherApp();
   if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); }
   YTP.track = track;
   $('#yt-holder').classList.remove('hidden');
@@ -1079,7 +1090,8 @@ async function ytPlay(track) {
           const wasPlaying = YTP.playing;
           YTP.playing = e.data === window.YT.PlayerState.PLAYING;
           if (wasPlaying !== YTP.playing) { redraw(); updateMediaSessionYT(); }
-          if (e.data === window.YT.PlayerState.ENDED && queueIndexNow() >= 0) queueStep(1);
+          if (wasPlaying !== YTP.playing) pbState();
+          if (e.data === window.YT.PlayerState.ENDED && !playUpNext() && queueIndexNow() >= 0) queueStep(1);
         },
         onError: () => toast('이 영상은 다른 곳에서 재생할 수 없게 막혀 있어요. 유튜브에서 열어 주세요'),
       },
@@ -1091,7 +1103,7 @@ async function ytPlay(track) {
 }
 function ytStop() {
   try { YTP.player?.stopVideo(); } catch {}
-  Object.assign(YT, { track: null, playing: false });
+  Object.assign(YTP, { track: null, playing: false });
   $('#yt-holder').classList.add('hidden');
   redraw(); desktopChanged();
 }
@@ -1108,10 +1120,70 @@ $('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.to
 $('#yt-open').onclick = () => YTP.track && window.open(YTP.track.link || `https://www.youtube.com/watch?v=${YTP.track.youtube}`, '_blank');
 
 // 고른 곡 바로 틀기: 유튜브면 전곡, 아니면 30초 미리듣기
+// ───────────── 한 번에 한 곡만 ─────────────
+// 여러 창(노트북 앱의 바탕화면·꾸미기·메인 창, 브라우저 탭)이 플레이어 하나를 같이 써요:
+// 어느 창에서 틀면 다른 창의 소리는 멈추고, 모든 창에 '지금 나오는 곡'이 똑같이 보여요.
+const PB = (() => { try { return new BroadcastChannel('fandom-player'); } catch { return null; } })();
+const WID = Math.random().toString(36).slice(2);
+let REMOTE_NOW = null;
+const localNow = () => YTP.track || P.now;
+const toWall = () => !!window.fandomDesktop && typeof IS_WALLPAPER !== 'undefined' && !IS_WALLPAPER && LIVE_WALL();
+function pbSend(m) { try { PB?.postMessage({ ...m, from: WID }); } catch {} }
+function pbClaim() { REMOTE_NOW = null; pbSend({ t: 'claim' }); }
+function remoteNow() {
+  const r = REMOTE_NOW;
+  if (!r || localNow() || Date.now() - r.at > 4000) return null;
+  return { ...r, progress: r.playing ? Math.min(r.duration || Infinity, r.progress + (Date.now() - r.at)) : r.progress };
+}
+let pbLast = '';
+function pbState() {
+  if (!PB) return;
+  const n = localNow() ? currentNow() : null;
+  if (!n && !pbLast) return;
+  pbLast = n ? 'x' : '';
+  pbSend({ t: 'state', now: n && { title: n.title, artist: n.artist, cover: n.cover, playing: !!n.playing, progress: n.progress || 0, duration: n.duration || 0, source: n.source, canControl: true } });
+}
+if (PB) PB.onmessage = ({ data: m }) => {
+  if (!m || m.from === WID) return;
+  if (m.t === 'claim') { // 다른 창에서 틀었어요 → 여기 소리는 멈춤
+    if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); }
+    if (YTP.track) ytStop();
+    pbLast = '';
+  } else if (m.t === 'state') {
+    const sig = (x) => x ? `${x.title}|${x.playing}|${x.cover}` : '';
+    const before = sig(REMOTE_NOW);
+    REMOTE_NOW = m.now ? { ...m.now, at: Date.now() } : null;
+    if (before !== sig(REMOTE_NOW)) redraw(); else updateProgress();
+  } else if (m.t === 'ctl' && localNow()) handleAct(m.a, m.i);
+};
+setInterval(pbState, 1000);
+let remoteWasOn = false;
+setInterval(() => { const on = !!remoteNow(); if (remoteWasOn && !on) redraw(); remoteWasOn = on; }, 2000); // 틀던 창이 닫히면
+
+// ───────────── 다음 곡으로 담기 ─────────────
+const UPNEXT = [];
+function queueNext(t) {
+  t = { title: t.title, artist: t.artist || t.sub || '', cover: t.cover || null, preview: t.preview || null, link: t.link || null, youtube: t.youtube || null };
+  const n = currentNow();
+  if (!n?.playing && !localNow()) { toast(`▶ '${t.title}' 틀어요`); return startTrack(t); }
+  UPNEXT.push(t);
+  toast(localNow() ? `⏭ '${t.title}'을(를) 다음 곡으로 담았어요` : `⏭ '${t.title}' 담았어요. ▶▶를 누르면 나와요`);
+}
+function playUpNext() {
+  const t = UPNEXT.shift();
+  if (!t) return false;
+  if (t.youtube) { ytPlay(t); return true; }
+  if (P.now && P.from !== 'queue') { const list = P.list.slice(); list.splice(P.i + 1, 0, t); playAt(list, P.i + 1, P.from); }
+  else playAt([t], 0, P.from === 'queue' ? 'queue' : 'song');
+  return true;
+}
+
 // 노트북 앱: Spotify 등에서 나오던 곡은 멈추고 여기서 고른 곡 틀기 (소리 겹치지 않게)
+let pausedOtherAt = 0;
 function pauseOtherApp() {
   if (EXT?.playing && DESKTOP_SOURCES.includes(EXT.source) && window.fandomDesktop?.spotifyControl) {
     window.fandomDesktop.spotifyControl('toggle').catch?.(() => {});
+    pausedOtherAt = Date.now();
     EXT = { ...EXT, playing: false };
   }
 }
@@ -1270,13 +1342,14 @@ const songRow = (t, i) => `<button data-i="${i}"><span class="sl-cover" style="$
 
 // 고른 곡: '올해의 노래'로 하고 바로 재생, 또는 플레이리스트에 담기
 function picked(t, mode) {
-  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL()) {
-    window.fandomDesktop.sendAction('wallpaper', { fn: 'picked', args: [t, mode] });
-    closeSheet(); window.fandomDesktop.hideOverlay();
+  if (mode === 'add') return addToPlaylist(t);
+  if (mode === 'song') setSongFromTrack(t);
+  if (toWall()) { // 살아있는 바탕화면이 켜져 있으면 소리는 바탕화면 창 한 곳에서만
+    window.fandomDesktop.sendAction('wallpaper', { fn: mode === 'next' ? 'queueNext' : 'startTrack', args: [t] });
+    if (IS_OVERLAY) { closeSheet(); window.fandomDesktop.hideOverlay(); }
     return;
   }
-  if (mode === 'add') return addToPlaylist(t);
-  setSongFromTrack(t);
+  if (mode === 'next') return queueNext(t);
   startTrack(t);
 }
 function openSongChooser(query = '', { mode = 'song' } = {}) {
@@ -1293,7 +1366,7 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
     </div>
     <button class="btn spotify" data-app>🎧 Spotify에서 틀고 돌아오기</button>
     <p class="hint" style="margin:-6px 0 0">${window.fandomDesktop ? 'Spotify 앱에서 노래를 틀면 바로 알아채요.' : connected ? 'Spotify에서 노래를 틀고 돌아오면 그 노래로 바뀌어요 (Last.fm 연결).' : '설정에서 Last.fm을 연결하면, Spotify에서 노래를 틀고 돌아오기만 해도 바뀌어요.'}</p>
-    ${nowT?.title ? `<div class="field"><span>지금 재생 중${mode === 'add' ? ' — 눌러서 담기' : ''}</span><div class="song-list" data-list="now">${songRow(nowT, 0)}</div></div>` : ''}
+    ${nowT?.title && mode !== 'next' ? `<div class="field"><span>지금 재생 중${mode === 'add' ? ' — 눌러서 담기' : ''}</span><div class="song-list" data-list="now">${songRow(nowT, 0)}</div></div>` : ''}
     <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
     <div class="song-list" data-list="search"></div>
     ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
@@ -1301,8 +1374,8 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
   let results = [];
   const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => {
     const t = list[b.dataset.i]; closeSheet();
-    if (mode === 'add') return addToPlaylist(t);
-    setSongFromTrack(t); if (name !== 'now') startTrack(t);
+    if (name === 'now' && mode === 'song') return setSongFromTrack(t); // 이미 나오는 곡은 그대로
+    picked(t, mode);
   });
   bind('now', [nowT]); bind('recent', recent);
   const search = async () => {
@@ -1338,7 +1411,7 @@ function openSongChooser(query = '', { mode = 'song' } = {}) {
     toast('음악 앱에서 노래를 틀고 돌아오세요');
     window.open('https://open.spotify.com/', '_blank');
   };
-  openSheet(mode === 'add' ? '＋ 플레이리스트에 노래 담기' : '🎵 올해의 노래 고르기', box);
+  openSheet(mode === 'add' ? '＋ 플레이리스트에 노래 담기' : mode === 'next' ? '⏭ 다음 곡으로 담기' : '🎵 올해의 노래 고르기 (누르면 바로 재생)', box);
   if (query) search();
 }
 // 음악 앱에 다녀오면: 그 사이 튼 노래로 바꾸기
@@ -1983,7 +2056,7 @@ const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!
 const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
 // 다른 창에서 넘어온 일 처리
 window.fandomDesktop?.onAction?.(({ fn, args }) => {
-  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings }[fn];
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings, startTrack, queueNext }[fn];
   if (f) f(...(args || []));
 });
 if (IS_WALLPAPER) {
