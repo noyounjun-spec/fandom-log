@@ -44,7 +44,8 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Mac 업데이트 정보
         if: runner.os == 'macOS'
-        run: node -e "require('fs').writeFileSync('dist/latest-mac.json', JSON.stringify({ version: require('./package.json').version, file: 'FandomLog-mac.dmg' }))"
+        run: |
+          node -e "const v = require('./package.json').version; require('fs').writeFileSync('dist/latest-mac.json', JSON.stringify({ version: v, file: 'FandomLog-mac.dmg' }))"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-latest
