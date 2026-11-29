@@ -51,6 +51,7 @@
   const isWide = (d) => d === 'mac' || d === 'win' || d === 'tab';
 
   const imgUrl = (w) => {
+    if (w?.crop) return w.crop; // 보일 부분을 맞춰 자른 사진
     if (w?.photo) return window.LocalServer.photoUrl(w.photo) || null; // 이 기기에 저장된 사진
     if (w?.cover) return w.cover;
     return null;
@@ -117,6 +118,15 @@
             <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span></li>`;
         }).join('');
         const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">＋${pl.length - maxRows}곡 더 보기</li>` : '';
+        // '많이 들은 순': 들을 때마다 횟수가 올라가고 순서가 바로 바뀌어요
+        const tab = ctx.S.musicTab === 'pl' ? 'pl' : 'top';
+        const top = (ctx.D.playlist || []).filter((t) => t.n).slice(0, maxRows);
+        const topRows = top.map((t, i) => {
+          const on = now && now.title === t.title;
+          return `<li class="${on ? 'playing' : ''}" data-act="top-play" data-i="${i}"><span class="no rk-no">${on ? '♪' : i + 1}</span>
+            <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
+            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.n}회</span></li>`;
+        }).join('');
         return `<div class="w w-album w-music ${now ? 'is-playing' : ''}" data-w="album" ${area}>
           <div class="mu-head">
             <div class="cover mu-cover" data-act="pick">${bg(cimg)}</div>
@@ -128,8 +138,11 @@
             <div class="mp-ctrl"><span data-act="prev">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span>
               ${now ? '<span data-act="add-now" class="mp-chip" title="플레이리스트에 추가">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 올해의 노래</span></div>
           </div>
-          <div class="pl-head"><b>나의 플레이리스트</b><span>${pl.length}곡</span><span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}</div>
-          <ul class="pl">${rows || '<li class="pl-empty" data-act="pl-add">＋ 노래를 추가해서 나만의 플레이리스트를 만들어 보세요</li>'}${more}</ul>
+          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">나의 플레이리스트 ${pl.length}</span>
+            ${tab === 'pl' ? `<span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}` : ''}</div>
+          ${tab === 'top'
+            ? `<ul class="pl">${topRows || '<li class="pl-empty">노래를 들으면 많이 들은 순서대로 여기에 쌓여요</li>'}</ul>`
+            : `<ul class="pl">${rows || '<li class="pl-empty" data-act="pl-add">＋ 노래를 추가해서 나만의 플레이리스트를 만들어 보세요</li>'}${more}</ul>`}
         </div>`;
       }
 
