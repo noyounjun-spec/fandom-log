@@ -1,0 +1,239 @@
+// ═══════ 연말결산 바탕화면 그리기: Mac / iPhone / Android ═══════
+(() => {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  // 배경화면: [그라데이션, 형광펜 색, 어두운지]
+  const WALLS = [
+    ['radial-gradient(circle at 18% 15%, #f3f7ff 0%, rgba(243,247,255,0) 45%), radial-gradient(circle at 82% 88%, #8db0ea 0%, rgba(141,176,234,0) 55%), linear-gradient(155deg, #d6e4fa 0%, #a6c2ee 100%)', '#a9c3ee'],
+    ['radial-gradient(circle at 18% 15%, #fff3f7 0%, rgba(255,243,247,0) 45%), radial-gradient(circle at 82% 88%, #ec97b4 0%, rgba(236,151,180,0) 55%), linear-gradient(155deg, #fde0e9 0%, #f0b5c9 100%)', '#f3b8cc'],
+    ['radial-gradient(circle at 18% 15%, #f6f2ff 0%, rgba(246,242,255,0) 45%), radial-gradient(circle at 82% 88%, #a28ee3 0%, rgba(162,142,227,0) 55%), linear-gradient(155deg, #e5dcfb 0%, #c0aff0 100%)', '#c6b5f2'],
+    ['radial-gradient(circle at 18% 15%, #f0fcf6 0%, rgba(240,252,246,0) 45%), radial-gradient(circle at 82% 88%, #86cdb0 0%, rgba(134,205,176,0) 55%), linear-gradient(155deg, #d9f3e7 0%, #a9ddc7 100%)', '#ade0ca'],
+    ['radial-gradient(circle at 18% 15%, #fff9f1 0%, rgba(255,249,241,0) 45%), radial-gradient(circle at 82% 88%, #e9b787 0%, rgba(233,183,135,0) 55%), linear-gradient(155deg, #fde9d5 0%, #f0cba5 100%)', '#f2d0ad'],
+    ['radial-gradient(circle at 18% 15%, #fffdf2 0%, rgba(255,253,242,0) 45%), radial-gradient(circle at 82% 88%, #efc95a 0%, rgba(239,201,90,0) 55%), linear-gradient(155deg, #fdf5cf 0%, #f4dc8a 100%)', '#f6dd8c'],
+    ['radial-gradient(circle at 15% 85%, #f6c1d1 0%, rgba(246,193,209,0) 45%), radial-gradient(circle at 85% 15%, #bcd2f7 0%, rgba(188,210,247,0) 50%), linear-gradient(155deg, #e9e2fb 0%, #fbe4ee 100%)', '#e8c3dc'],
+    ['radial-gradient(circle at 18% 12%, #3e4c86 0%, rgba(62,76,134,0) 50%), radial-gradient(circle at 85% 92%, #4d3474 0%, rgba(77,52,116,0) 55%), linear-gradient(155deg, #1f2549 0%, #10132a 100%)', '#5b4a9a', true],
+    ['linear-gradient(165deg, #2a2440 0%, #5b4677 55%, #c98aa2 100%)', '#8a5f86', true],
+    ['radial-gradient(circle at 18% 15%, #ffffff 0%, rgba(255,255,255,0) 45%), radial-gradient(circle at 82% 88%, #dcdde4 0%, rgba(220,221,228,0) 55%), linear-gradient(155deg, #fbfbfc 0%, #e8e9ee 100%)', '#dcdde4', false, true],
+    ['radial-gradient(circle at 100% 100%, #9c9ca4 0%, rgba(156,156,164,.3) 18%, rgba(156,156,164,0) 42%), linear-gradient(160deg, #09090b 0%, #131316 70%, #1d1d21 100%)', '#4a4a52', true],
+  ];
+
+  const LABEL = {
+    profile: '프로필', fav: '올해의 최애', song: '올해의 노래', album: '올해의 앨범', off: '올해의 오프',
+    photo: '올해의 사진', video: '올해의 직캠', goods: '올해의 굿즈', memo: '올해 최고의 순간', rank: '많이 들은 아티스트',
+  };
+
+  // 위젯 배치 (CSS grid-area: 줄시작 / 칸시작 / 줄끝 / 칸끝)
+  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/6', off: '4/6/6/7', song: '4/7/5/8', goods: '5/7/6/8', memo: '3/8/6/9' };
+  const LAYOUT = {
+    win: WIDE, tab: WIDE,
+    ipad: { profile: '1/1/2/3', fav: '1/3/3/5', song: '2/1/3/2', off: '2/2/3/3', album: '3/1/4/5', photo: '4/1/6/3', video: '4/3/5/5', goods: '5/3/6/4', memo: '5/4/6/5' },
+    mac: { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/6', off: '4/6/6/7', song: '4/7/5/8', goods: '5/7/6/8', memo: '3/8/6/9' },
+    iphone: { profile: '1/1/2/3', fav: '2/1/3/2', song: '2/2/3/3', album: '3/1/4/3', off: '4/1/5/2', photo: '4/2/5/3' },
+    android: { fav: '1/1/3/2', song: '1/2/2/3', off: '2/2/3/3', album: '3/1/4/3', profile: '4/1/5/3' },
+  };
+
+  const DOCK = [['💕', 'linear-gradient(160deg,#ffd6e4,#ff8fb4)'], ['🎵', 'linear-gradient(160deg,#ff7a95,#fa2d48)'], ['📷', 'linear-gradient(160deg,#cfe6ff,#7fb6f5)'],
+    ['🎤', 'linear-gradient(160deg,#c9f2e3,#5ccfa6)'], ['🛍️', 'linear-gradient(160deg,#fff1b8,#f7c948)'], ['🎬', 'linear-gradient(160deg,#d9d2ff,#8f7cf0)'],
+    ['📝', 'linear-gradient(160deg,#fffdf0,#f3e7b2)'], ['🗓️', 'linear-gradient(160deg,#ffffff,#ecebef)'], ['✉️', 'linear-gradient(160deg,#bfe0ff,#4b9df2)']];
+
+  // 기기: 크기, 저장 배율, 종류(노트북·패드·폰)
+  const DEVICES = {
+    iphone: { size: [390, 844], scale: 3, group: 'phone', name: 'iPhone' },
+    android: { size: [412, 915], scale: 3, group: 'phone', name: 'Android' },
+    ipad: { size: [820, 1180], scale: 2, group: 'pad', name: 'iPad' },
+    tab: { size: [1280, 800], scale: 2, group: 'pad', name: '갤럭시 탭' },
+    mac: { size: [1280, 800], scale: 2, group: 'laptop', name: 'MacBook' },
+    win: { size: [1280, 720], scale: 2, group: 'laptop', name: 'Windows 노트북' },
+  };
+  const isWide = (d) => d === 'mac' || d === 'win' || d === 'tab';
+
+  const imgUrl = (w) => {
+    if (w?.photo) return window.LocalServer.photoUrl(w.photo) || null; // 이 기기에 저장된 사진
+    if (w?.cover) return w.cover;
+    return null;
+  };
+  const bg = (url) => (url ? `<div class="bgimg" style="background-image:url('${esc(url)}')"></div>` : '<div class="plus">+</div>');
+  const two = (n) => String(n).padStart(2, '0');
+
+  function widget(id, W, ctx) {
+    const w = W[id] || {};
+    const area = `style="grid-area:${LAYOUT[ctx.device][id]}"`;
+    const img = imgUrl(w);
+    const tag = `<span class="tag">${esc(w.label || LABEL[id])}</span>`;
+    const photoCard = (cls, extra = '') => `<div class="w ${cls} ${img ? '' : 'noimg'}" data-w="${id}" ${area}>${bg(img)}${tag}${extra}
+      <div class="cap">${w.title ? `<b>${esc(w.title)}</b>` : ''}${esc(w.sub || '')}</div></div>`;
+
+    switch (id) {
+      case 'fav': case 'photo': case 'goods': return photoCard(`w-${id}`);
+      case 'video': return photoCard('w-video', `${img ? '<div class="play">▶</div>' : ''}<div class="vbar"><i></i></div>`);
+
+      case 'profile': {
+        const nick = ctx.S.nick || ctx.D.nick;
+        const avUrl = ctx.S.avatar && window.LocalServer.photoUrl(ctx.S.avatar);
+        const av = avUrl ? `<div class="bgimg" style="background-image:url('${esc(avUrl)}')"></div>` : esc([...nick][0] || '♥');
+        const st = ctx.D.stats;
+        return `<div class="w w-profile" data-w="profile" ${area}>
+          <div class="pf-top"><div class="avatar">${av}</div><div style="min-width:0">
+            <div class="pf-nick">${esc(nick)}</div><div class="pf-handle">${esc(ctx.S.handle || '@my.fandom.log')}</div></div></div>
+          <div class="pf-stats"><div><b>${st.total.toLocaleString()}</b><span>기록</span></div><div><b>${st.days}</b><span>덕질한 날</span></div><div><b>${st.favCount}</b><span>최애</span></div></div>
+          <div class="pf-quote"><span class="hl">${esc(ctx.S.quote || '올해 한마디')}</span></div></div>`;
+      }
+
+      case 'song': {
+        // 재생 중이면 지금 나오는 곡을 보여줌 (실제 음악 위젯처럼)
+        const now = ctx.player?.now;
+        const t = now ? { title: now.title, sub: now.artist, n: null } : w;
+        const cimg = now ? imgUrl({ cover: now.cover }) : img;
+        const playIco = ctx.player?.playing ? '❚❚' : '▶';
+        const lbl = now ? '지금 재생 중' : (w.label || LABEL.song);
+        if (isWide(ctx.device)) {
+          return `<div class="w w-song" data-w="song" ${area}>
+            <div class="cover" style="width:44px;height:44px">${bg(cimg)}<span class="pbtn" data-act="toggle">${playIco}</span></div><span class="tag r">${esc(lbl)}</span>
+            <div class="song-t">${esc(t.title || '곡 제목')}</div><div class="song-a">${esc(t.sub || '가수')}${t.n ? ` · ${t.n}번 재생` : ''}</div>
+            <div class="prog"><i></i></div></div>`;
+        }
+        return `<div class="w w-song" data-w="song" ${area}>
+          <div class="cover" style="width:62px;height:62px">${bg(cimg)}</div><span class="tag r">${esc(lbl)}</span>
+          <div class="song-t">${esc(t.title || '곡 제목')}</div><div class="song-a">${esc(t.sub || '가수')}${t.n ? ` · ${t.n}번 재생` : ''}</div>
+          <div class="prog"><i></i></div><div class="ctrls"><span data-act="prev">◀◀</span><span data-act="toggle" class="tg">${playIco}</span><span data-act="next">▶▶</span></div></div>`;
+      }
+
+      case 'album': {
+        const max = isWide(ctx.device) ? 7 : 3;
+        const tracks = (w.tracks || []).slice(0, max);
+        const rows = Array.from({ length: max }, (_, i) => {
+          const t = tracks[i];
+          const on = ctx.player?.now && t && ctx.player.now.title === t.title;
+          return t ? `<li class="${i === 0 ? 'first' : ''} ${on ? 'playing' : ''}" data-act="track" data-i="${i}"><span class="no">${on ? '♪' : i === 0 ? '★' : i + 1}</span><span class="tt">${esc(t.title)}</span><span class="n">${t.n ? `${t.n}회` : ''}</span></li>`
+            : `<li><span class="no">${i + 1}</span><span class="ghost" style="max-width:${55 + ((i * 37) % 35)}%"></span></li>`;
+        }).join('');
+        const kicker = `<div class="al-kick">${esc(w.label || LABEL.album)}</div>`;
+        if (isWide(ctx.device)) {
+          return `<div class="w w-album" data-w="album" ${area}>
+            <div class="al-side"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+              <p>검색</p><p>홈</p><p>둘러보기</p><small>보관함</small><p>최근 추가</p><p>아티스트</p><p>앨범</p><p class="on">${ctx.D.year} 결산</p></div>
+            <div class="al-main"><div class="al-head"><div class="cover" style="width:104px;height:104px">${bg(img)}</div>
+              <div style="min-width:0;flex:1">${kicker}<div class="al-name">${esc(w.title || '앨범 제목')}</div><div class="al-art">${esc(w.sub || '아티스트')}</div>
+              <div class="al-btns"><span data-act="album">▶ 재생</span><span data-act="shuffle">⤨ 셔플</span></div></div></div><ul class="tracks">${rows}</ul></div></div>`;
+        }
+        return `<div class="w w-album" data-w="album" ${area}><div class="cover" style="width:122px;height:122px">${bg(img)}</div>
+          <div class="al-main">${kicker}<div class="al-name" style="display:flex;gap:8px;align-items:center"><span class="pbtn sm" data-act="album">${ctx.player?.playing && ctx.player?.from === 'album' ? '❚❚' : '▶'}</span><span style="overflow:hidden;text-overflow:ellipsis">${esc(w.title || '앨범 제목')}</span></div><div class="al-art">${esc(w.sub || '아티스트')}</div><ul class="tracks" style="margin-top:6px">${rows}</ul></div></div>`;
+      }
+
+      case 'off': {
+        const d = w.date ? new Date(w.date) : null;
+        const showPhoto = isWide(ctx.device);
+        return `<div class="w w-off" data-w="off" ${area}>
+          ${showPhoto ? `<div class="off-photo">${bg(img)}</div>` : ''}<span class="tag ${showPhoto ? '' : 'r'}">${esc(w.label || LABEL.off)}</span>
+          <div class="off-date" style="${d ? '' : 'opacity:.45'}"><div class="off-dow">${d ? '일월화수목금토'[d.getDay()] + '요일' : '요일'}</div>
+            <div class="off-num">${d ? d.getDate() : '—'}</div><div class="off-ym">${d ? `${d.getFullYear()}년 ${d.getMonth() + 1}월` : `${ctx.D.year}년 ○월`}</div></div>
+          <div class="off-ev"><i></i><span>${esc(w.title || '공연 이름')}</span></div></div>`;
+      }
+
+      case 'memo':
+        return `<div class="w w-memo" data-w="memo" ${area}><span class="tag">${esc(w.label || LABEL.memo)}</span><div class="memo-lines"></div>
+          <div class="memo-t">${esc(w.title || '눌러서 적어 보세요')}</div><div class="memo-s">${esc(w.sub || '')}</div></div>`;
+
+      case 'rank': {
+        const list = (ctx.D.auto.artists || []).slice(0, 3);
+        const m = Array(12).fill(0);
+        (ctx.D.stats.monthly || []).forEach((r) => (m[r.m - 1] = r.n));
+        const mx = Math.max(1, ...m);
+        return `<div class="w w-rank" data-w="rank" ${area}><div class="rk-h">${esc(w.label || LABEL.rank)}</div>
+          ${list.length ? list.map((a, i) => `<div class="rk"><i>${i + 1}</i><b>${esc(a.name)}</b>${a.n ? `<span>${a.n}</span>` : ''}</div>`).join('')
+            : '<div class="rk"><i>1</i><b style="opacity:.4">음악을 연결해 보세요</b></div>'}
+          <div class="bars">${m.map((n) => `<div class="${n === mx && n ? 'max' : ''}" style="height:${(n / mx) * 100}%"></div>`).join('')}</div>
+          <div class="bars-l"><span>1월</span><span>12월</span></div></div>`;
+      }
+    }
+    return '';
+  }
+
+  const icons = (idx, cls = '') => idx.map((i) => `<div class="app-ico ${cls}" style="background:${DOCK[i][1]}">${DOCK[i][0]}</div>`).join('');
+  const SIG = '<span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:11px"></i></span>';
+
+  function chromeFor(device, D, topOnly = false) {
+    const n = new Date();
+    const hm = `${n.getHours()}:${two(n.getMinutes())}`;
+    const ampm = `${n.getHours() < 12 ? '오전' : '오후'} ${n.getHours() % 12 || 12}:${two(n.getMinutes())}`;
+    const md = `${n.getMonth() + 1}월 ${n.getDate()}일`;
+    const dow = '일월화수목금토'[n.getDay()];
+    if (topOnly) {
+      if (device === 'mac') return `<div class="menubar"><div class="l"><b>덕질로그</b></div><div class="r">${SIG}<span class="batt"><i></i></span><span>${md} (${dow}) ${ampm}</span></div></div>`;
+      if (device === 'win') return '';
+      const st = `<div class="status"><span>${hm}</span><span class="sb-r">${SIG}<span class="batt"><i></i></span></span></div>`;
+      return device === 'iphone' ? `<div class="island"></div>${st}<div class="navbar"></div>` : `${st}<div class="navbar"></div>`;
+    }
+    switch (device) {
+      case 'mac': return `<div class="menubar"><div class="l"><b>덕질로그</b><span>파일</span><span>편집</span><span>보기</span><span>최애</span><span>윈도우</span><span>도움말</span></div>
+          <div class="r">${SIG}<span class="batt"><i></i></span><span>${md} (${dow}) ${ampm}</span></div></div>
+          <div class="dock">${icons([0, 1, 2, 3, 4])}<div class="dock-sep"></div>${icons([5, 6, 7, 8])}</div>`;
+      case 'win': return `<div class="taskbar"><div class="tb-c"><div class="app-ico start"><i></i><i></i><i></i><i></i></div>${icons([0, 1, 2, 3, 4, 5, 6])}</div>
+          <div class="tb-r">${SIG}<span class="batt"><i></i></span><div class="tb-clock"><span>${ampm}</span><span>${n.getFullYear()}-${two(n.getMonth() + 1)}-${two(n.getDate())}</span></div></div></div>`;
+      case 'tab': return `<div class="status"><span>${hm}  ${md} ${dow}요일</span><span class="sb-r">${SIG}<span class="batt"><i></i></span></span></div>
+          <div class="dock">${icons([0, 1, 2, 3, 4, 5, 6], 'round')}</div><div class="navbar"></div>`;
+      case 'ipad': return `<div class="status"><span>${hm}  ${md} (${dow})</span><span class="sb-r">${SIG}<span class="batt"><i></i></span></span></div>
+          <div class="dots"><i class="on"></i><i></i></div><div class="dock">${icons([0, 1, 2, 3, 4])}<div class="dock-sep"></div>${icons([6, 7])}</div><div class="navbar"></div>`;
+      case 'iphone': return `<div class="island"></div><div class="status"><span>${hm}</span><span class="sb-r">${SIG}<span style="font-size:12px">5G</span><span class="batt"><i></i></span></span></div>
+          <div class="dots"><i class="on"></i><i></i><i></i></div><div class="dock">${icons([0, 1, 2, 4])}</div><div class="navbar"></div>`;
+      default: return `<div class="status"><span>${hm}</span><span class="sb-r">${SIG}<span class="batt"><i></i></span></span></div>
+          <div class="glance"><div class="clk">${two(n.getHours())}:${two(n.getMinutes())}</div><div class="dt">${md} ${dow}요일</div>
+          <div class="gs">${D.year}년 덕질 ${D.stats.days}일 · 기록 ${D.stats.total.toLocaleString()}개</div></div>
+          <div class="dock">${icons([0, 1, 2, 3, 4], 'round')}</div><div class="search"><span>⌕</span><span>덕질 검색</span></div><div class="navbar"></div>`;
+    }
+  }
+
+  // 자동으로 채운 값 + 사용자가 바꾼 값
+  function merged(D, S) {
+    const W = {};
+    for (const id of Object.keys(LABEL)) W[id] = { ...(D.auto[id] || {}), ...Object.fromEntries(Object.entries(S.w?.[id] || {}).filter(([, v]) => v !== '' && v != null)) };
+    return W;
+  }
+
+  // theme: 자동 추천 배경 {wall, pen, dark, light} — 없으면 기본 배경 목록에서
+  // live: 실제 배경화면 모드 — 진짜 기기의 상태바·독이 있으니 가짜 장식은 빼고 위젯만
+  function render(D, S, device, { theme, player, bare, live, noChrome } = {}) {
+    const [wall, pen, dark, light] = theme ? [theme.wall, theme.pen, theme.dark, theme.light] : WALLS[S.wall ?? 0] || WALLS[0];
+    const el = document.createElement('div');
+    el.className = `desk ${device} ${dark ? 'dark' : ''} ${light ? 'light-wall' : ''} ${live ? 'live' : ''}`;
+    el.style.setProperty('--wall', wall);
+    el.style.setProperty('--pen', pen);
+    if (bare) return el; // 배경만
+    const W = merged(D, S);
+    const ctx = { D, S, device, player };
+    el.innerHTML = `${live || noChrome ? '' : chromeFor(device, D)}<div class="grid">${Object.keys(LAYOUT[device]).map((id) => widget(id, W, ctx)).join('')}</div>`;
+    return el;
+  }
+
+  // ═══════ '지금 재생 중' 화면 (잠금화면처럼: 큰 앨범 커버 + 재생 카드, 배경은 커버를 흐리게) ═══════
+  // now: { title, artist, cover, playing, source, progress, duration, canControl }
+  const fmt = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${two(s % 60)}`; };
+  const SOURCE = { spotify: 'Spotify에서 재생 중', lastfm: 'Last.fm · 지금 듣는 중', preview: '30초 미리듣기', pick: '올해의 노래' };
+  function renderNowPlaying(D, S, device, { theme, now, live, noChrome } = {}) {
+    const el = document.createElement('div');
+    el.className = `desk ${device} np-mode ${live ? 'live' : ''}`;
+    el.style.setProperty('--wall', theme?.wall || WALLS[0][0]);
+    const n = new Date();
+    const clock = `${n.getHours() % 12 || 12}:${two(n.getMinutes())}`;
+    const date = `${n.getMonth() + 1}월 ${n.getDate()}일 (${'일월화수목금토'[n.getDay()]})`;
+    const pct = now.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
+    const ctrl = now.canControl !== false;
+    const cover = imgUrl({ cover: now.cover });
+    el.innerHTML = `${live || noChrome ? '' : chromeFor(device, D, true)}
+      <div class="np-shade"></div>
+      <div class="np-wrap">
+        <div class="np-clock"><b>${clock}</b><span>${date}</span></div>
+        <div class="np-art" data-w="song">${cover ? `<div class="bgimg" style="background-image:url('${esc(cover)}')"></div>` : '<div class="plus">♪</div>'}</div>
+        <div class="np-card">
+          <div class="np-src">${esc(SOURCE[now.source] || '')}</div>
+          <div class="np-title">${esc(now.title || '노래를 골라 주세요')}</div>
+          <div class="np-artist">${esc(now.artist || '')}</div>
+          <div class="np-time" style="${now.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now.progress)}</span><div class="np-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now.duration || 0) - (now.progress || 0))}</span></div>
+          ${ctrl ? `<div class="np-ctrl"><span data-act="prev">◀◀</span><span data-act="toggle" class="big">${now.playing ? '❚❚' : '▶'}</span><span data-act="next">▶▶</span></div>` : ''}
+        </div>
+      </div>`;
+    return el;
+  }
+
+  window.Recap = { WALLS, LABEL, LAYOUT, DEVICES, render, renderNowPlaying, merged, imgUrl };
+})();

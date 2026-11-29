@@ -1,0 +1,74 @@
+{
+  "name": "fandom-log",
+  "version": "1.0.0",
+  "description": "덕질로그 - 노래와 사진이 살아있는 바탕화면이 되는 앱",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "desktop": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "keywords": [],
+  "author": "noyounjun-spec",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "productName": "덕질로그",
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "io.github.noyounjunspec.fandomlog",
+    "productName": "덕질로그",
+    "files": [
+      "desktop/**",
+      "public/**",
+      "server.js",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "public/icons/icon-512.png",
+      "artifactName": "FandomLog-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "덕질로그",
+      "runAfterFinish": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "public/icons/icon-512.png",
+      "category": "public.app-category.music",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "FandomLog-mac.${ext}",
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "노트북 바탕화면을 덕질로그 화면으로 바꾸는 데 필요해요."
+      }
+    }
+  }
+}

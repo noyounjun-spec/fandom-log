@@ -1,0 +1,1162 @@
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/.test(UA);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+const KINDS = {
+  music: ['음악', '🎵'], photo: ['사진', '📷'], video: ['영상', '🎬'], event: ['공연·행사', '🎤'], goods: ['굿즈·앨범', '🛍️'], memo: ['메모', '📝'],
+};
+
+// 모든 데이터는 이 기기 안에서 처리 (local-server.js) — 로그인·서버 없음
+async function api(url, opts = {}) {
+  const init = { ...opts };
+  if (opts.json !== undefined) { init.body = JSON.stringify(opts.json); init.headers = { 'Content-Type': 'application/json' }; init.method ||= 'POST'; }
+  delete init.json;
+  const r = await LocalServer.handle(new Request(location.origin + url, init));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || '오류가 발생했어요');
+  return j;
+}
+
+// 사진은 올리기 전에 줄여서 기기 저장 공간 아끼기 (긴 변 1600px)
+async function shrinkImage(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+    return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified });
+  } catch { return file; }
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+// ───────────── 편집 창 (아래에서 올라옴) ─────────────
+let sheetOnClose = null;
+function openSheet(title, body, onClose) {
+  $('#sheet-title').textContent = title;
+  const b = $('#sheet-body');
+  b.innerHTML = '';
+  typeof body === 'string' ? (b.innerHTML = body) : b.append(body);
+  sheetOnClose = onClose;
+  $('#sheet').classList.add('open');
+}
+function closeSheet() { $('#sheet').classList.remove('open'); $('#sheet-done').classList.remove('hidden'); sheetOnClose?.(); sheetOnClose = null; if (typeof desktopChanged === 'function') desktopChanged(); }
+$('#sheet-done').onclick = closeSheet;
+$('#sheet').onclick = (e) => { if (e.target.id === 'sheet') closeSheet(); };
+
+let me = null, favorites = [];
+
+async function boot() {
+  try { await LocalServer.init(); } catch {
+    document.body.innerHTML = '<p style="padding:60px 24px;text-align:center;line-height:1.7">이 브라우저에서는 기기 저장 공간을 쓸 수 없어요.<br>개인정보 보호(시크릿) 모드라면 일반 모드로 열어 주세요.</p>';
+    return;
+  }
+  me = await api('/api/me');
+  $('#app').classList.remove('hidden');
+  await spotifyReturn();
+  await loadFavorites();
+  route();
+  await checkDesktop();
+  maybeDesktopSetup();
+  handleShare();
+  startNowPolling();
+  // 앱을 열 때마다 조용히 새로 들은 노래 가져오기
+  const sp = me.integrations.spotify;
+  if (sp && Date.now() - new Date(sp.last_synced_at || 0) > 10 * 60e3) {
+    api('/api/integrations/spotify/sync', { method: 'POST' }).then((r) => { if (r.added) { toast(`새로 들은 노래 ${r.added}곡을 가져왔어요`); if (view === 'recap' || view === 'live') loadRecap(); } }).catch(() => {});
+  }
+}
+
+function askNickname() {
+  localStorage.setItem('asked-nick', '1');
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<p class="hint" style="margin:0">가입이나 로그인은 없어요. 모든 기록은 <b>이 기기에만</b> 저장돼요.<br>바탕화면에 보일 닉네임을 정해 주세요.</p>
+    <input placeholder="닉네임 (예: 유애나)" maxlength="20"><button class="btn">시작하기</button>`;
+  $('button', box).onclick = async () => {
+    await api('/api/me', { method: 'PUT', json: { display_name: $('input', box).value.trim() } });
+    me = await api('/api/me'); closeSheet(); if (view === 'recap' || view === 'live') loadRecap(); maybeDesktopSetup();
+  };
+  openSheet('덕질로그에 오신 걸 환영해요 💕', box);
+}
+
+// ───────────── Spotify 연결 (기기에서 바로 — 비밀키 없는 방식) ─────────────
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function startSpotify() {
+  if (!me.available.spotify) return toast('Spotify 연결이 아직 준비되지 않았어요 (config.js 설정 필요)');
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  localStorage.setItem('sp-pkce', JSON.stringify({ verifier, state }));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+    client_id: window.FANDOM_CONFIG.spotifyClientId, response_type: 'code', redirect_uri: location.origin + location.pathname,
+    code_challenge_method: 'S256', code_challenge: challenge, scope: 'user-read-recently-played user-top-read user-read-currently-playing user-read-playback-state user-modify-playback-state', state,
+  });
+}
+async function spotifyReturn() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('code') && !q.has('error')) return;
+  history.replaceState(null, '', location.pathname + '#recap');
+  const saved = JSON.parse(localStorage.getItem('sp-pkce') || '{}');
+  localStorage.removeItem('sp-pkce');
+  if (q.get('error')) return toast('Spotify 연결을 취소했어요');
+  if (q.get('state') !== saved.state) return toast('연결에 실패했어요. 다시 시도해 주세요');
+  toast('Spotify에서 노래를 가져오는 중…');
+  try {
+    const r = await api('/api/integrations/spotify/connect', { json: { code: q.get('code'), verifier: saved.verifier, redirect_uri: location.origin + location.pathname } });
+    me = await api('/api/me');
+    toast(`Spotify 연결 완료! ${r.added ? `${r.added}곡을 가져왔어요` : '이제 앱을 열 때마다 기록돼요'} 🎉`);
+  } catch (e) { toast(e.message); }
+}
+
+// ───────────── 화면 전환 ─────────────
+let view = 'recap';
+function route() {
+  const [v, qs] = location.hash.slice(1).split('?');
+  go(v || (STANDALONE ? 'live' : 'recap')); // 홈 화면 앱으로 열면 바로 바탕화면 모드
+}
+function go(v) {
+  if (!$(`#view-${v}`)) v = 'recap';
+  view = v;
+  $$('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $$('.view').forEach((x) => x.classList.toggle('hidden', x.id !== `view-${v}`));
+  history.replaceState(null, '', `#${v}`);
+  document.body.classList.toggle('live-mode', v === 'live');
+  if (typeof showNowBar === 'function') showNowBar();
+  scrollTo(0, 0);
+  ({ recap: loadRecap, live: loadRecap, timeline: () => loadTimeline(true), favorites: renderFavorites, settings: renderSettings })[v]?.();
+}
+$$('#nav button').forEach((b) => b.onclick = () => go(b.dataset.view));
+
+// ═════════════ 연말결산 바탕화면 ═════════════
+const IS_IPAD = /iPad/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID_TAB = IS_ANDROID && !/Mobile/.test(UA);
+const GROUPS = { phone: ['iphone', 'android'], pad: ['ipad', 'tab'], laptop: ['mac', 'win'] };
+let R = null, S = {}, recapYear = new Date().getFullYear(), saveTimer;
+let device = /iPhone|iPod/.test(UA) ? 'iphone' : IS_IPAD ? 'ipad' : IS_ANDROID_TAB ? 'tab' : IS_ANDROID ? 'android' : /Windows/.test(UA) ? 'win' : 'mac';
+const DETECTED = device; // 지금 쓰는 기기
+
+async function loadRecap() {
+  R = await api(`/api/recap?year=${recapYear}`);
+  S = R.settings || {};
+  S.w ||= {};
+  if (S.device && Recap.DEVICES[S.device]) device = S.device;
+  // 처음엔 '자동 추천 배경'으로 시작 (노래 → 앨범 → 최애 → 사진 순서로 이미지가 있는 것 기준)
+  if (S.theme === undefined && S.wall === undefined) {
+    const src = themeSources()[0];
+    S.theme = src ? { src, style: 'soft' } : null;
+  }
+  $('#recap-title').textContent = `${R.year} 덕질 연말결산`;
+  $('#recap-eyebrow').textContent = `MADE BY ${R.nick}`.toUpperCase();
+  $('#year-select').innerHTML = R.years.map((y) => `<option ${y === R.year ? 'selected' : ''}>${y}</option>`).join('');
+  const noMusic = !R.stats.counts.music && !R.auto.song;
+  $('#connect-banner').classList.toggle('hidden', !noMusic || !me.available.spotify || !!me.integrations.spotify);
+  redraw();
+}
+$$('#screen-seg button').forEach((b) => b.onclick = () => { S.screen = b.dataset.s; redraw(); saveSettings(); });
+$('#year-select').onchange = (e) => { recapYear = Number(e.target.value); loadRecap(); };
+
+function currentTheme() {
+  if (!S.theme) return null;
+  const W = Recap.merged(R, S);
+  // '올해의 노래' 기준일 때는 지금 재생 중인 곡 커버에 맞춰 배경이 바뀜
+  const nowCover = currentNow()?.cover;
+  const url = S.theme.src === 'song' && nowCover ? Recap.imgUrl({ cover: nowCover }) : Recap.imgUrl(W[S.theme.src]);
+  if (!url) return null;
+  if (!themeCache.has(url)) { analyze(url).then(() => redraw()); return null; }
+  const a = themeCache.get(url);
+  return a ? buildThemes(a)[S.theme.style] : null;
+}
+
+function drawRecap() {
+  if (!R) return;
+  const meta = Recap.DEVICES[device];
+  const [w, h] = meta.size;
+  const desk = renderScreen(device).el;
+  const scaler = $('#scaler');
+  scaler.innerHTML = '';
+  scaler.style.width = `${w}px`;
+  scaler.append(desk);
+  const pv = $('#preview');
+  pv.className = `preview ${meta.group}`;
+  pv.style.maxWidth = meta.group === 'phone' ? '340px' : device === 'ipad' ? '520px' : '';
+  const scale = pv.clientWidth / w;
+  scaler.style.transform = `scale(${scale})`;
+  pv.style.height = `${h * scale}px`;
+  updateProgress();
+  $$('#group-seg button').forEach((b) => b.classList.toggle('on', b.dataset.g === meta.group));
+  $('#device-chips').innerHTML = GROUPS[meta.group].map((d) => `<button data-d="${d}" class="${d === device ? 'on' : ''}">${Recap.DEVICES[d].name}</button>`).join('');
+  $$('#device-chips button').forEach((b) => b.onclick = () => setDevice(b.dataset.d));
+  $$('#screen-seg button').forEach((b) => b.classList.toggle('on', b.dataset.s === (S.screen || 'auto')));
+  renderBackgrounds();
+}
+addEventListener('resize', () => { if (R) redraw(); });
+function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') drawRecap(); }
+function setDevice(d) { device = d; S.device = d; drawRecap(); saveSettings(); }
+$$('#group-seg button').forEach((b) => b.onclick = () => setDevice(GROUPS[b.dataset.g].includes(device) ? device : GROUPS[b.dataset.g][0]));
+
+function saveSettings() {
+  desktopChanged();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 400);
+}
+
+// ───────────── 추천 배경: 고른 노래·사진의 색을 뽑아서 배경 만들기 ─────────────
+const themeCache = new Map();
+const THEME_SRC = ['song', 'album', 'fav', 'photo', 'goods', 'video', 'off'];
+const THEME_STYLE = { soft: '파스텔', deep: '딥 컬러', art: '앨범 아트' };
+function themeSources() {
+  const W = Recap.merged(R, S);
+  return THEME_SRC.filter((id) => Recap.imgUrl(W[id]));
+}
+async function analyze(url) {
+  if (themeCache.has(url)) return themeCache.get(url);
+  themeCache.set(url, null); // 실패해도 다시 시도하지 않게
+  try {
+    const img = new Image();
+    if (/^https?:/.test(url)) img.crossOrigin = 'anonymous';
+    img.src = url;
+    await img.decode();
+    // 1) 색 뽑기: 48×48로 줄여서 비슷한 색끼리 묶고, 많이 쓰였고 선명한 색을 고름
+    const c = document.createElement('canvas');
+    c.width = c.height = 48;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const sw = Math.min(img.naturalWidth, img.naturalHeight);
+    x.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sw) / 2, sw, sw, 0, 0, 48, 48);
+    const px = x.getImageData(0, 0, 48, 48).data;
+    const buckets = new Map();
+    let lumSum = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+      lumSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      const k = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4);
+      const e = buckets.get(k) || [0, 0, 0, 0];
+      e[0] += r; e[1] += g; e[2] += b; e[3]++;
+      buckets.set(k, e);
+    }
+    const colors = [...buckets.values()].map(([r, g, b, n]) => {
+      const rgb = [r / n, g / n, b / n];
+      const [h, s, l] = hsl(rgb);
+      return { rgb, h, s, l, score: n * (0.25 + s) * (l > 0.12 && l < 0.92 ? 1 : 0.2) };
+    }).sort((a, b) => b.score - a.score);
+    // 흰색·회색이 많은 커버라도, 눈에 띄는 색이 조금이라도 있으면 그 색을 기준으로
+    const vivid = colors.find((c2) => c2.s > 0.3 && c2.l > 0.18 && c2.l < 0.82);
+    const p = vivid && vivid.score > colors[0].score * 0.15 ? vivid : colors[0];
+    const s2 = colors.find((c2) => Math.min(Math.abs(c2.h - p.h), 360 - Math.abs(c2.h - p.h)) > 35 && c2.s > 0.15) || { rgb: mix(p.rgb, [255, 255, 255], 0.35) };
+    // 2) 흐린 앨범 아트: 작게 줄였다가 키우면 부드럽게 번짐 (저장 이미지에도 그대로 찍힘)
+    const tiny = document.createElement('canvas');
+    tiny.width = tiny.height = 20;
+    tiny.getContext('2d').drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sw) / 2, sw, sw, 0, 0, 20, 20);
+    let src = tiny;
+    for (const size of [60, 180, 360]) {
+      const up = document.createElement('canvas');
+      up.width = up.height = size;
+      const u = up.getContext('2d');
+      u.imageSmoothingQuality = 'high';
+      u.drawImage(src, 0, 0, size, size);
+      src = up;
+    }
+    const fin = document.createElement('canvas');
+    fin.width = fin.height = 360;
+    const fc = fin.getContext('2d');
+    fc.drawImage(src, 0, 0);
+    if ('filter' in fc) { fc.filter = 'blur(22px) saturate(1.35)'; fc.drawImage(src, -50, -50, 460, 460); } // 지원하는 브라우저는 더 진하게 번지게
+    const a = { p: p.rgb, s: s2.rgb, lum: lumSum / (px.length / 4), blur: fin.toDataURL('image/jpeg', 0.85) };
+    themeCache.set(url, a);
+    return a;
+  } catch { return null; }
+}
+function hsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+const mix = (a, b, k) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
+const css = (c, al = 1) => `rgba(${c[0]},${c[1]},${c[2]},${al})`;
+const W_ = [255, 255, 255], K_ = [12, 10, 20];
+function buildThemes({ p, s, lum, blur }) {
+  return {
+    soft: {
+      wall: `radial-gradient(circle at 18% 15%, ${css(mix(p, W_, 0.9))} 0%, ${css(mix(p, W_, 0.9), 0)} 45%), radial-gradient(circle at 82% 88%, ${css(mix(s, W_, 0.25))} 0%, ${css(mix(s, W_, 0.25), 0)} 55%), linear-gradient(155deg, ${css(mix(p, W_, 0.75))} 0%, ${css(mix(p, W_, 0.45))} 100%)`,
+      pen: css(mix(p, W_, 0.45)), dark: false,
+    },
+    deep: {
+      wall: `radial-gradient(circle at 18% 12%, ${css(mix(p, K_, 0.25))} 0%, ${css(mix(p, K_, 0.25), 0)} 50%), radial-gradient(circle at 85% 92%, ${css(mix(s, K_, 0.4))} 0%, ${css(mix(s, K_, 0.4), 0)} 55%), linear-gradient(155deg, ${css(mix(p, K_, 0.6))} 0%, ${css(mix(p, K_, 0.85))} 100%)`,
+      pen: css(mix(p, K_, 0.15)), dark: true,
+    },
+    art: {
+      wall: `linear-gradient(180deg, rgba(255,255,255,${lum > 0.5 ? 0.25 : 0.06}) 0%, rgba(0,0,0,${lum > 0.5 ? 0 : 0.15}) 100%), url("${blur}") center / cover no-repeat`,
+      pen: css(lum > 0.5 ? mix(p, W_, 0.35) : p), dark: lum <= 0.5,
+    },
+  };
+}
+
+function renderBackgrounds() {
+  const srcs = themeSources();
+  $('#theme-src').innerHTML = srcs.length
+    ? srcs.map((id) => `<button data-src="${id}" class="${S.theme?.src === id ? 'on' : ''}">${esc(Recap.LABEL[id])}</button>`).join('')
+    : '<p class="hint" style="margin:0">위젯에 노래나 사진이 들어가면 그 색에 맞춰 배경을 추천해 드려요</p>';
+  $$('#theme-src button').forEach((b) => b.onclick = () => { S.theme = { src: b.dataset.src, style: S.theme?.style || 'soft' }; redraw(); saveSettings(); });
+  const src = S.theme?.src || srcs[0];
+  const url = src && Recap.imgUrl(Recap.merged(R, S)[src]);
+  const a = url && themeCache.get(url);
+  if (url && !themeCache.has(url)) analyze(url).then(renderBackgrounds);
+  $('#reco').innerHTML = a ? Object.entries(buildThemes(a)).map(([k, t]) => `
+    <button data-style="${k}" class="${S.theme?.src === src && S.theme?.style === k ? 'on' : ''}"><span style="background:${t.wall.replace(/"/g, "'")}"></span>${THEME_STYLE[k]}</button>`).join('') : '';
+  $$('#reco button').forEach((b) => b.onclick = () => { S.theme = { src, style: b.dataset.style }; delete S.wall; redraw(); saveSettings(); });
+  $('#swatches').innerHTML = Recap.WALLS.map((w, i) => `<button style="background:${w[0]}" class="${!S.theme && (S.wall ?? 0) === i ? 'on' : ''}" data-i="${i}" aria-label="배경 ${i + 1}"></button>`).join('');
+  $$('#swatches button').forEach((b) => b.onclick = () => { S.theme = null; S.wall = Number(b.dataset.i); redraw(); saveSettings(); });
+}
+
+// ───────────── 음악 재생 (30초 미리듣기) ─────────────
+const P = { audio: new Audio(), list: [], i: -1, playing: false, now: null, from: null };
+P.audio.preload = 'none';
+function songList() {
+  const W = Recap.merged(R, S);
+  const list = (R.playlist || []).map((t) => ({ ...t }));
+  const k = list.findIndex((t) => t.title === W.song.title);
+  if (k > 0) list.unshift(...list.splice(k, 1));
+  else if (k < 0 && W.song.title) list.unshift({ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview });
+  return list;
+}
+function albumList() {
+  const W = Recap.merged(R, S);
+  const cover = Recap.imgUrl(W.album);
+  return (W.album.tracks || []).map((t) => ({ ...t, artist: t.artist || W.album.sub, cover }));
+}
+async function playAt(list, i, from) {
+  if (!list.length) return toast('재생할 노래가 없어요. 음악 앱을 연결해 보세요');
+  for (let tries = 0; tries < list.length; tries++, i = (i + 1) % list.length) {
+    const t = list[i];
+    if (!t.preview) {
+      const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`).catch(() => ({}));
+      t.preview = m.preview; t.cover ||= m.cover; t.link ||= m.url;
+    }
+    if (!t.preview) { if (list.length === 1) toast('이 곡은 미리듣기를 찾지 못했어요'); continue; }
+    Object.assign(P, { list, i, from, now: t });
+    P.audio.src = t.preview;
+    try { await P.audio.play(); } catch { toast('재생하려면 ▶ 버튼을 한 번 더 눌러 주세요'); }
+    setMediaSession(t);
+    desktopChanged();
+    redraw(); showNowBar();
+    return;
+  }
+  toast('미리듣기를 찾지 못했어요');
+}
+function toggle() {
+  if (!P.now) return playAt(songList(), 0, 'song');
+  P.audio.paused ? P.audio.play() : P.audio.pause();
+}
+const step = (d) => P.now ? playAt(P.list, (P.i + d + P.list.length) % P.list.length, P.from) : playAt(songList(), 0, 'song');
+function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false }); redraw(); showNowBar(); desktopChanged(); }
+P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); };
+P.audio.onended = () => step(1);
+P.audio.ontimeupdate = updateProgress;
+function updateProgress() {
+  const n = typeof currentNow === 'function' && R ? currentNow() : null;
+  if (n?.duration) {
+    const fmt = (ms) => { const x = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+    $$('[data-np-bar]').forEach((i) => (i.style.width = `${Math.min(100, (n.progress / n.duration) * 100)}%`));
+    $$('[data-np-el]').forEach((e) => (e.textContent = fmt(n.progress)));
+    $$('[data-np-rem]').forEach((e) => (e.textContent = `-${fmt(n.duration - n.progress)}`));
+  }
+  if (!P.now) return;
+  const pct = P.audio.duration ? (P.audio.currentTime / P.audio.duration) * 100 : 0;
+  $$('#scaler .prog i, #np-bar .np-prog i').forEach((i) => (i.style.width = `${pct}%`));
+}
+function setMediaSession(t) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || '', album: '덕질로그', artwork: t.cover ? [{ src: Recap.imgUrl({ cover: t.cover }), sizes: '600x600' }] : [] });
+  navigator.mediaSession.setActionHandler('play', () => P.audio.play());
+  navigator.mediaSession.setActionHandler('pause', () => P.audio.pause());
+  navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+  navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+}
+// 화면 아래 '지금 재생 중' 막대 — 다른 탭에서도 계속 들을 수 있음
+function showNowBar() {
+  const bar = $('#np-bar');
+  bar.classList.toggle('hidden', !P.now || view === 'live');
+  document.body.classList.toggle('has-np', !!P.now);
+  if (!P.now) return;
+  const t = P.now;
+  const cover = t.cover ? Recap.imgUrl({ cover: t.cover }) : '';
+  bar.innerHTML = `<div class="np-cover" style="${cover ? `background-image:url('${esc(cover)}')` : ''}"></div>
+    <div class="np-body"><b>${esc(t.title)}</b><span>${esc(t.artist || '')} · 30초 미리듣기</span><div class="np-prog"><i></i></div></div>
+    <button data-np="prev" aria-label="이전 곡">◀◀</button><button data-np="toggle" aria-label="재생/일시정지">${P.playing ? '❚❚' : '▶'}</button><button data-np="next" aria-label="다음 곡">▶▶</button>
+    <button data-np="full" class="np-full">전체 듣기</button><button data-np="stop" aria-label="닫기">✕</button>`;
+  updateProgress();
+}
+$('#np-bar').onclick = (e) => {
+  const a = e.target.closest('[data-np]')?.dataset.np;
+  if (a === 'toggle') toggle();
+  if (a === 'prev') step(-1);
+  if (a === 'next') step(1);
+  if (a === 'stop') stopMusic();
+  if (a === 'full') openFullListen(P.now);
+};
+function openFullListen(t) {
+  const q = encodeURIComponent(`${t.title} ${t.artist || ''}`.trim());
+  openSheet('전체 곡 듣기', `<p class="hint" style="margin:0">미리듣기는 30초예요. 전체 곡은 쓰는 음악 앱에서 들을 수 있어요.</p>
+    <div class="listen">
+      <a class="btn spotify" href="https://open.spotify.com/search/${q}" target="_blank" rel="noopener">Spotify에서 듣기</a>
+      <a class="btn" style="background:#fa2d48;color:#fff" href="${esc(t.link || `https://music.apple.com/kr/search?term=${q}`)}" target="_blank" rel="noopener">Apple Music에서 듣기</a>
+      <a class="btn" style="background:#ff0033;color:#fff" href="https://music.youtube.com/search?q=${q}" target="_blank" rel="noopener">YouTube Music에서 듣기</a>
+      <a class="btn" style="background:#00cd3c;color:#fff" href="https://www.melon.com/search/total/index.htm?q=${q}" target="_blank" rel="noopener">멜론에서 듣기</a>
+    </div>`);
+}
+
+// 위젯 누르면: 재생 버튼이면 음악, 아니면 편집
+function onDeskClick(e) {
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    e.stopPropagation();
+    const a = act.dataset.act;
+    if (!P.now && EXT && ['toggle', 'prev', 'next'].includes(a)) {
+      api('/api/now/control', { json: { action: a, playing: EXT.playing } }).then(() => setTimeout(pollNow, 700)).catch((err) => toast(err.message));
+      return;
+    }
+    if (a === 'toggle' && !P.now && musicScreen()) {
+      // 고른 '올해의 노래' 미리듣기
+      const W = Recap.merged(R, S);
+      return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
+    }
+    if (a === 'toggle') toggle();
+    if (a === 'prev') step(-1);
+    if (a === 'next') step(1);
+    if (a === 'album') P.from === 'album' && P.now ? toggle() : playAt(albumList(), 0, 'album');
+    if (a === 'shuffle') { const l = albumList().sort(() => Math.random() - 0.5); playAt(l, 0, 'album'); }
+    if (a === 'track') playAt(albumList(), Number(act.dataset.i), 'album');
+    return;
+  }
+  const w = e.target.closest('[data-w]');
+  if (!w) return;
+  if (w.dataset.w === 'song') return openSongChooser();
+  if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
+  editWidget(w.dataset.w);
+}
+$('#scaler').onclick = onDeskClick;
+$('#live-stage').onclick = onDeskClick;
+
+const UPLOAD_KIND = { off: 'event', goods: 'goods', video: 'video' };
+async function photoPicker(current, onPick, widgetId) {
+  const box = document.createElement('div');
+  box.className = 'field';
+  box.innerHTML = '<span>사진 (내 기록에서 고르거나 새로 올리기)</span><div class="pick-grid"><label class="up" title="새 사진 올리기" style="display:grid;place-items:center;aspect-ratio:1;border-radius:10px;background:var(--field);font-size:26px;color:var(--sub);cursor:pointer">＋<input type="file" accept="image/*" hidden></label></div>';
+  const grid = $('.pick-grid', box);
+  const photos = await api('/api/activities?has_photo=1&limit=200');
+  const draw = (sel) => {
+    $$('button', grid).forEach((b) => b.remove());
+    for (const p of photos) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.style.backgroundImage = `url('${LocalServer.photoUrl(p.id)}')`;
+      b.title = p.title;
+      b.classList.toggle('on', p.id === sel);
+      b.onclick = () => { const v = p.id === sel ? null : p.id; onPick(v); draw(v); };
+      grid.append(b);
+    }
+  };
+  draw(current);
+  $('input', box).onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.set('kind', UPLOAD_KIND[widgetId] || 'photo');
+    fd.set('title', Recap.LABEL[widgetId] || '프로필 사진');
+    fd.append('photos', await shrinkImage(f));
+    fd.set('file_dates', JSON.stringify([f.lastModified]));
+    toast('올리는 중…');
+    const r = await api('/api/activities', { method: 'POST', body: fd });
+    const id = r.ids[0];
+    photos.unshift({ id, title: f.name });
+    onPick(id); draw(id); toast('사진을 넣었어요');
+  };
+  return box;
+}
+
+function field(label, value, onInput, attrs = '') {
+  const l = document.createElement('label');
+  l.className = 'field';
+  l.innerHTML = `<span>${esc(label)}</span><input ${attrs} value="${esc(value ?? '')}">`;
+  $('input', l).oninput = (e) => onInput(e.target.value);
+  return l;
+}
+
+async function editWidget(id) {
+  const body = document.createElement('div');
+  body.style.cssText = 'display:grid;gap:14px';
+  const redrawSave = () => { redraw(); saveSettings(); };
+  if (id === 'profile') {
+    body.append(await photoPicker(S.avatar, (v) => { S.avatar = v; redrawSave(); }, 'profile'));
+    body.append(field('닉네임', S.nick || R.nick, (v) => { S.nick = v; redrawSave(); }, 'maxlength="20"'));
+    body.append(field('아이디', S.handle || '', (v) => { S.handle = v; redrawSave(); }, 'placeholder="@my.fandom.log" maxlength="24"'));
+    body.append(field('올해 한마디', S.quote || '', (v) => { S.quote = v; redrawSave(); }, 'placeholder="올해도 행복했다" maxlength="30"'));
+    return openSheet('프로필', body);
+  }
+  const o = (S.w[id] ||= {});
+  const auto = R.auto[id] || {};
+  const set = (k, v) => { o[k] = v; redrawSave(); };
+  if (id === 'rank') {
+    body.innerHTML = '<p class="hint">많이 들은 아티스트와 월별 덕질 그래프는 내 기록에서 자동으로 계산돼요.</p>';
+    body.append(field('위젯 이름', o.label || '', (v) => set('label', v), `placeholder="${Recap.LABEL.rank}" maxlength="16"`));
+    return openSheet(Recap.LABEL.rank, body);
+  }
+  if (id !== 'memo') body.append(await photoPicker(o.photo ?? auto.photo ?? null, (v) => set('photo', v), id));
+  const ph = { fav: ['최애 이름', '한줄 코멘트'], song: ['곡 제목', '가수'], album: ['앨범 제목', '아티스트'], off: ['공연 이름', ''], photo: ['한줄 코멘트', ''],
+    video: ['직캠 제목', '한줄 코멘트'], goods: ['굿즈 이름', '한줄 코멘트'], memo: ['제목', '내용'] }[id];
+  body.append(field(ph[0], o.title ?? '', (v) => set('title', v), `placeholder="${esc(auto.title || ph[0])}" maxlength="40"`));
+  if (ph[1]) body.append(field(ph[1], o.sub ?? '', (v) => set('sub', v), `placeholder="${esc(auto.sub || ph[1])}" maxlength="60"`));
+  if (id === 'off') body.append(field('날짜', (o.date || auto.date || '').slice(0, 10), (v) => set('date', v ? `${v}T12:00:00` : ''), 'type="date"'));
+  body.append(field('위젯 이름', o.label || '', (v) => set('label', v), `placeholder="${esc(Recap.LABEL[id])}" maxlength="16"`));
+  if (id === 'song' || id === 'album') {
+    const W = Recap.merged(R, S);
+    const lb = document.createElement('button');
+    lb.className = 'btn';
+    lb.textContent = '♫ 음악 앱에서 전체 곡 듣기';
+    lb.onclick = () => openFullListen(id === 'song' ? { title: W.song.title, artist: W.song.sub, link: W.song.link } : { title: W.album.title, artist: W.album.sub });
+    body.append(lb);
+  }
+  const reset = document.createElement('button');
+  reset.className = 'btn ghost';
+  reset.textContent = '내 기록으로 자동 채우기';
+  reset.onclick = () => { delete S.w[id]; redrawSave(); closeSheet(); };
+  body.append(reset);
+  openSheet(o.label || Recap.LABEL[id], body);
+}
+
+// 이미지로 저장 → 폰·패드면 공유 시트(사진에 저장), 컴퓨터면 다운로드
+async function exportImage(bare, { dev = device, withPlayer = false } = {}) {
+  const meta = Recap.DEVICES[dev];
+  const [w, h] = meta.size;
+  // 재생 중 표시 없이 깨끗하게 다시 그려서 저장
+  const holder = document.createElement('div');
+  holder.style.cssText = `position:fixed;left:-30000px;top:0;width:${w}px;height:${h}px`;
+  holder.append(Recap.render(R, S, dev, { theme: currentTheme(), bare, player: withPlayer && P.now ? P : null }));
+  document.body.append(holder);
+  try {
+    const canvas = await html2canvas(holder.firstChild, { scale: meta.scale, useCORS: true, backgroundColor: null, width: w, height: h, logging: false });
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    const file = new File([blob], `덕질${bare ? '배경' : '결산'}-${R.year}-${dev}.png`, { type: 'image/png' });
+    const url = URL.createObjectURL(blob);
+    if ((IS_IOS || IS_ANDROID) && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] }).catch(() => {});
+    } else {
+      const a = Object.assign(document.createElement('a'), { href: url, download: file.name });
+      document.body.append(a); a.click(); a.remove();
+    }
+    if (!withPlayer) showWallHelp(url);
+    return url;
+  } finally { holder.remove(); }
+}
+for (const [id, bare, label] of [['#save-btn', false, '이미지로 저장'], ['#save-bare-btn', true, '배경만 저장']]) {
+  $(id).onclick = async () => {
+    const btn = $(id);
+    btn.disabled = true; btn.textContent = '만드는 중…';
+    try { await exportImage(bare); } catch (e) { console.error(e); toast('저장에 실패했어요. 다시 시도해 주세요'); }
+    btn.disabled = false; btn.textContent = label;
+  };
+}
+
+const WALL_STEPS = {
+  iphone: ['<b>이미지로 저장</b>을 누르고 <b>이미지 저장</b>을 골라요', '<b>사진</b> 앱에서 저장된 이미지를 열어요', '왼쪽 아래 <b>공유</b> 버튼 → <b>배경화면으로 사용</b>', '<b>홈 화면</b> 또는 <b>잠금 화면</b>으로 설정하면 끝!'],
+  android: ['<b>이미지로 저장</b>을 눌러 갤러리에 저장해요', '<b>갤러리</b> 앱에서 저장된 이미지를 열어요', '오른쪽 위 <b>⋮</b> 메뉴 → <b>배경화면으로 설정</b>', '<b>홈 화면</b> 또는 <b>잠금 화면</b>을 골라요'],
+  ipad: ['<b>이미지로 저장</b>을 누르고 <b>이미지 저장</b>을 골라요', '<b>사진</b> 앱에서 저장된 이미지를 열어요', '<b>공유</b> 버튼 → <b>배경화면으로 사용</b>', '<b>홈 화면</b> 또는 <b>잠금 화면</b>으로 설정하면 끝!'],
+  tab: ['<b>이미지로 저장</b>을 눌러 갤러리에 저장해요', '<b>갤러리</b>에서 이미지를 열고 <b>⋮</b> → <b>배경화면으로 설정</b>', '<b>홈 화면</b> 또는 <b>잠금 화면</b>을 골라요 (가로 화면용이에요)'],
+  mac: ['<b>이미지로 저장</b>을 누르면 <b>다운로드</b> 폴더에 저장돼요', 'Finder에서 이미지를 <b>오른쪽 클릭</b> (또는 control+클릭)', '<b>데스크탑 사진 설정</b>을 누르면 끝!'],
+  win: ['<b>이미지로 저장</b>을 누르면 <b>다운로드</b> 폴더에 저장돼요', '파일 탐색기에서 이미지를 <b>오른쪽 클릭</b>', '<b>바탕 화면 배경으로 설정</b>을 누르면 끝!'],
+};
+function showWallHelp(imgUrl) {
+  openSheet(imgUrl ? '저장했어요!' : '배경화면으로 설정하는 법', `
+    ${imgUrl ? `<img class="saved-img" src="${imgUrl}" alt="저장된 결산 이미지"><p class="hint" style="margin:0">저장이 안 됐다면 이미지를 길게 눌러 (컴퓨터는 오른쪽 클릭) 저장할 수 있어요</p>` : ''}
+    <p class="hint" style="margin:0"><b>${esc(Recap.DEVICES[device].name)}</b> 화면 크기 (${Recap.DEVICES[device].size.map((v) => v * Recap.DEVICES[device].scale).join('×')})로 저장돼요</p>
+    <ol class="steps">${WALL_STEPS[device].map((s) => `<li><span>${s}</span></li>`).join('')}</ol>`);
+}
+$('#wall-help-btn').onclick = () => showWallHelp();
+
+// ═════════════ 음악 앱에서 '지금 재생 중'인 곡 따라가기 ═════════════
+// Spotify(또는 Last.fm)를 연결해 두면, 어떤 기기에서 노래를 틀든 5초 안에 바탕화면에 떠요
+let EXT = null, extTimer = null;
+async function pollNow() {
+  if (!me?.integrations?.spotify && !me?.integrations?.lastfm) { EXT = null; return null; }
+  try {
+    const { now } = await api('/api/now');
+    const trackChanged = (now?.id || null) !== (EXT?.id || null);
+    const stateChanged = !!now?.playing !== !!EXT?.playing;
+    EXT = now;
+    if (trackChanged || stateChanged) { redraw(); if (trackChanged) desktopChanged(); }
+  } catch {}
+  return EXT;
+}
+function startNowPolling() {
+  clearInterval(extTimer);
+  // 노트북 앱에서는 창이 숨겨져 있어도 계속 확인 (바탕화면 자동 업데이트)
+  extTimer = setInterval(() => { if (document.visibilityState === 'visible' || DESKTOP) pollNow(); }, 5000);
+  pollNow();
+}
+setInterval(updateProgress, 1000);
+
+// 지금 화면에 보여줄 재생 정보 (미리듣기 > 음악 앱)
+function currentNow() {
+  if (P.now) return { title: P.now.title, artist: P.now.artist, cover: P.now.cover, playing: P.playing, source: 'preview', progress: P.audio.currentTime * 1000, duration: (P.audio.duration || 30) * 1000, canControl: true };
+  if (EXT) return { ...EXT, progress: EXT.progress != null && EXT.playing ? Math.min(EXT.duration || Infinity, EXT.progress + (Date.now() - EXT.at)) : EXT.progress };
+  return null;
+}
+// 화면 모드: auto(재생 중이면 음악 화면) / widgets / music
+function musicScreen() { return S.screen === 'music' || (S.screen !== 'widgets' && !!currentNow()); }
+function nowForScreen() {
+  const n = currentNow();
+  if (n) return n;
+  const W = Recap.merged(R, S);
+  return { title: W.song.title, artist: W.song.sub, cover: W.song.cover || (W.song.photo ? Recap.imgUrl({ photo: W.song.photo }) : null), playing: false, source: 'pick', canControl: true };
+}
+function artTheme(cover) {
+  const url = cover && Recap.imgUrl({ cover });
+  if (!url) return null;
+  if (!themeCache.has(url)) { analyze(url).then(() => redraw()); return null; }
+  const a = themeCache.get(url);
+  return a && buildThemes(a).art;
+}
+// 위젯 화면 또는 음악 화면 그리기
+function renderScreen(dev, opts = {}) {
+  if (musicScreen()) {
+    const now = nowForScreen();
+    const theme = artTheme(now.cover) || { wall: Recap.WALLS[7][0], dark: true };
+    return { el: Recap.renderNowPlaying(R, S, dev, { ...opts, theme, now }), theme, music: true };
+  }
+  const theme = currentTheme();
+  const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
+  return { el: Recap.render(R, S, dev, { ...opts, theme, player: P.now ? P : null }), theme: theme || { wall: base[0], dark: base[2] } };
+}
+
+// ───────────── '올해의 노래' 고르기 (+ 버튼) ─────────────
+function setSongFromTrack(t, { toMusic = true } = {}) {
+  S.w.song = { title: t.title, sub: t.artist, cover: t.cover || null, preview: t.preview || null, link: t.link || null, photo: null };
+  S.theme = { src: 'song', style: 'art' }; // 배경은 그 노래 커버를 흐리게
+  delete S.wall;
+  if (toMusic) S.screen = 'music';
+  saveSettings(); redraw();
+  toast(`'${t.title}'(으)로 바꿨어요 🎵`);
+}
+const songRow = (t, i) => `<button data-i="${i}"><span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
+  <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.n ? ` · ${t.n}번 들음` : t.album ? ` · ${esc(t.album)}` : ''}</small></span><span class="sl-pick">선택</span></button>`;
+
+function openSongChooser(query = '') {
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  const connected = me.integrations.spotify || me.integrations.lastfm;
+  const recent = (R?.playlist || []).slice(0, 6);
+  box.innerHTML = `
+    <button class="btn spotify" data-app>🎧 음악 앱에서 고르기</button>
+    <p class="hint" style="margin:-6px 0 0">${connected ? '음악 앱에서 노래를 틀고 이 화면으로 돌아오면, 그 노래로 자동으로 바뀌어요.' : '음악 앱(Spotify 등)을 한 번 연결하면, 앱에서 노래를 틀고 돌아오기만 해도 자동으로 바뀌어요.'}</p>
+    ${EXT ? `<div class="field"><span>지금 재생 중</span><div class="song-list" data-list="now">${songRow(EXT, 0)}</div></div>` : ''}
+    <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
+    <div class="song-list" data-list="search"></div>
+    ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
+    <button class="btn ghost" data-edit>글자·사진 직접 바꾸기</button>`;
+  let results = [];
+  const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => { setSongFromTrack(list[b.dataset.i]); closeSheet(); });
+  bind('now', [EXT]); bind('recent', recent);
+  const search = async () => {
+    const q = $('input', box).value.trim();
+    if (!q) return;
+    $('[data-list=search]', box).innerHTML = '<p class="hint">찾는 중…</p>';
+    try { results = await api(`/api/music/search?q=${encodeURIComponent(q)}`); } catch { results = []; }
+    $('[data-list=search]', box).innerHTML = results.length ? results.map(songRow).join('') : '<p class="hint">찾지 못했어요. 다른 이름으로 검색해 보세요.</p>';
+    bind('search', results);
+  };
+  $('[data-search]', box).onclick = search;
+  $('input', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
+  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 250); };
+  $('[data-app]', box).onclick = () => {
+    if (!connected) { closeSheet(); return go('settings'); }
+    sessionStorage.setItem('pick-song', String(Date.now()));
+    toast('음악 앱에서 노래를 틀고 돌아오세요');
+    window.open(me.integrations.spotify ? 'https://open.spotify.com/' : 'about:blank', '_blank');
+  };
+  openSheet('🎵 올해의 노래 고르기', box);
+  if (query) search();
+}
+// 음악 앱에 다녀오면: 그 사이 튼 노래로 바꾸기
+async function backFromMusicApp() {
+  if (document.visibilityState !== 'visible') return;
+  const t = Number(sessionStorage.getItem('pick-song') || 0);
+  const now = await pollNow();
+  if (t && Date.now() - t < 15 * 60e3 && now) {
+    sessionStorage.removeItem('pick-song');
+    closeSheet();
+    setSongFromTrack(now);
+  }
+}
+document.addEventListener('visibilitychange', backFromMusicApp);
+addEventListener('focus', backFromMusicApp);
+
+// 안드로이드: 음악 앱에서 '공유' → 덕질로그를 고르면 그 노래로
+async function handleShare() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('share_text') && !q.has('share_title') && !q.has('share_url')) return;
+  history.replaceState(null, '', location.pathname + '#recap');
+  const raw = [q.get('share_title'), q.get('share_text')].filter(Boolean).join(' ');
+  let query = raw.replace(/https?:\/\/\S+/g, '').replace(/\[[^\]]*\]|【[^】]*】|#\S+/g, '').replace(/(Spotify|YouTube Music|멜론|Melon|지니|FLO|에서 들어보세요|공유)/gi, '').replace(/\s+/g, ' ').trim();
+  const link = q.get('share_url') || (raw.match(/https?:\/\/\S+/) || [])[0];
+  if (!query && link && /open\.spotify\.com\/track/.test(link)) {
+    try { query = (await (await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(link)}`)).json()).title || ''; } catch {}
+  }
+  setTimeout(() => openSongChooser(query), 400);
+}
+
+// ═════════════ 바탕화면 모드 (화면 자체가 살아있는 배경화면) ═════════════
+// 화면 비율에 맞는 배치를 고르고, 진짜 상태바·독 자리는 비워 둠
+function liveLayout() {
+  const w = innerWidth, h = innerHeight;
+  if (w / h > 1.15) return 'mac';
+  return w < 600 ? 'iphone' : 'ipad';
+}
+function drawLive() {
+  if (!R) return;
+  const dev = liveLayout();
+  const [w, h] = Recap.DEVICES[dev].size;
+  const { el, theme: wall, music } = renderScreen(dev, { live: true });
+  $('#view-live').classList.toggle('np', !!music);
+  const stage = $('#live-stage');
+  stage.innerHTML = '';
+  stage.append(el);
+  stage.style.width = `${w}px`;
+  stage.style.height = `${h}px`;
+  stage.style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / w, innerHeight / h)})`;
+  $('#view-live').style.background = wall.wall;
+  $('#view-live').classList.toggle('dark', !!wall.dark);
+  updateProgress();
+}
+
+// 노래 고르기: 고르면 바로 재생되고 바탕화면에 '지금 재생 중'으로 떠요
+function openSongPicker() {
+  const list = songList();
+  if (!list.length) {
+    return openSheet('노래 고르기', `<p class="hint" style="margin:0">아직 들은 노래 기록이 없어요. 설정에서 음악 앱을 연결해 주세요.</p>
+      <button class="btn" onclick="closeSheet();go('settings')">음악 앱 연결하러 가기</button>`);
+  }
+  const box = document.createElement('div');
+  box.className = 'song-list';
+  box.innerHTML = list.map((t, i) => `<button data-i="${i}" class="${P.now?.title === t.title ? 'on' : ''}">
+      <span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
+      <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.n ? ` · ${t.n}번 들음` : ''}</small></span>
+      <span class="sl-play">${P.now?.title === t.title && P.playing ? '❚❚' : '▶'}</span></button>`).join('');
+  $$('button', box).forEach((b) => b.onclick = () => {
+    const i = Number(b.dataset.i);
+    if (P.now?.title === list[i].title) toggle(); else playAt(list, i, 'song');
+    closeSheet();
+  });
+  openSheet('🎵 어떤 노래를 틀까요?', box);
+}
+
+// 바탕화면 모드 메뉴
+$('#live-menu').onclick = (e) => {
+  e.stopPropagation();
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  const srcs = themeSources();
+  const src = S.theme?.src || srcs[0];
+  const a = src && themeCache.get(Recap.imgUrl(Recap.merged(R, S)[src]));
+  const tiles = [
+    ...(a ? Object.entries(buildThemes(a)).map(([k, t]) => ({ on: S.theme?.style === k && S.theme?.src === src, bg: t.wall, label: THEME_STYLE[k], set: () => { S.theme = { src, style: k }; } })) : []),
+    ...Recap.WALLS.map((w, i) => ({ on: !S.theme && (S.wall ?? 0) === i, bg: w[0], label: '', set: () => { S.theme = null; S.wall = i; } })),
+  ];
+  box.innerHTML = `
+    <button class="btn" data-m="song">🎵 노래 고르기</button>
+    <div class="field"><span>배경 바꾸기 ${a ? '(앞의 3개는 노래·사진 색에 맞춘 추천)' : ''}</span>
+      <div class="live-tiles">${tiles.map((t, i) => `<button data-t="${i}" class="${t.on ? 'on' : ''}" style="background:${t.bg.replace(/"/g, "'")}" title="${t.label}"></button>`).join('')}</div></div>
+    <button class="btn" data-m="apply">📲 이 화면을 내 기기 배경화면으로</button>
+    ${document.fullscreenEnabled ? '<button class="btn ghost" data-m="full">⛶ 전체 화면으로 보기</button>' : ''}
+    <button class="btn ghost" data-m="edit">✏️ 위젯 꾸미기 · 기록 관리</button>`;
+  $$('[data-t]', box).forEach((b) => b.onclick = () => { tiles[b.dataset.t].set(); drawLive(); saveSettings(); $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); });
+  $('[data-m=song]', box).onclick = () => { closeSheet(); setTimeout(openSongPicker, 250); };
+  $('[data-m=apply]', box).onclick = () => { closeSheet(); setTimeout(applyWallpaper, 250); };
+  $('[data-m=edit]', box).onclick = () => { closeSheet(); go('recap'); };
+  $('[data-m=full]', box)?.addEventListener('click', () => { closeSheet(); document.documentElement.requestFullscreen?.().catch(() => {}); });
+  openSheet('바탕화면', box);
+};
+$('#live-btn').onclick = () => go('live');
+
+// 내 기기의 진짜 배경화면으로 적용
+function applyWallpaper() {
+  const liveUrl = `${location.origin}${location.pathname}#live`;
+  const run = async (btn) => {
+    btn.disabled = true; btn.textContent = '만드는 중…';
+    try {
+      await exportImage(false, { dev: DETECTED, withPlayer: true });
+      if (!(IS_IOS || IS_ANDROID)) toast('다운로드 폴더에 저장했어요');
+    } catch { toast('만들기에 실패했어요'); } finally { btn.disabled = false; btn.textContent = '지금 화면을 배경화면으로 만들기'; }
+  };
+  if (DESKTOP) return desktopSetupSheet();
+  let html, title;
+  if (IS_IOS) {
+    title = IS_IPAD ? 'iPad 배경화면으로 적용' : 'iPhone 배경화면으로 적용';
+    html = `<p class="hint" style="margin:0">아이폰·아이패드는 앱이 배경화면을 직접 바꾸는 걸 허용하지 않아서, <b>단축어</b>를 한 번 만들어 두면 다음부터 버튼 → 단축어 한 번으로 바뀌어요.</p>
+      <details class="more" open><summary><b>처음 한 번만: 단축어 만들기 (1분)</b></summary><ol class="steps" style="margin-top:10px">
+        <li><span><b>단축어</b> 앱 → 오른쪽 위 <b>＋</b></span></li>
+        <li><span><b>동작 추가</b> → 검색창에 <b>배경화면</b> → <b>배경화면 사진 설정</b> (iOS 버전에 따라 '배경화면 설정')</span></li>
+        <li><span>사진 칸을 눌러 <b>단축어 입력</b>을 고르고, <b>미리보기 표시</b>는 꺼요</span></li>
+        <li><span>아래 <b>ⓘ</b>에서 <b>공유 시트에 표시</b>를 켜고, 이름을 <b>덕질 배경</b>으로 저장</span></li></ol></details>
+      <ol class="steps"><li><span>아래 버튼을 누르면 공유 창이 떠요</span></li><li><span>목록에서 <b>덕질 배경</b>을 누르면 끝! (노래를 바꿀 때마다 다시 누르면 돼요)</span></li></ol>`;
+  } else if (IS_ANDROID) {
+    title = IS_ANDROID_TAB ? '갤럭시 탭 배경화면으로 적용' : '안드로이드 배경화면으로 적용';
+    html = `<ol class="steps"><li><span>아래 버튼을 누르고 <b>저장</b>(또는 갤러리)을 골라요</span></li>
+      <li><span><b>갤러리</b>에서 이미지를 열고 <b>⋮</b> → <b>배경화면으로 설정</b></span></li><li><span><b>홈 화면</b>을 고르면 끝!</span></li></ol>
+      <p class="hint" style="margin:0">💡 홈 화면에 설치한 덕질로그 앱을 열면 이 화면이 바로 떠요. 노래를 고르고 들으면서 쓰기 좋아요.</p>`;
+  } else {
+    const isWin = /Windows/.test(UA);
+    title = '노트북 바탕화면으로 적용';
+    const dl = window.FANDOM_CONFIG.desktopDownload || {};
+    html = `<div class="banner" style="margin:0;border-color:#dbe6fb;flex-direction:column;align-items:stretch"><div><b>💻 덕질로그 노트북 앱을 설치하세요</b>
+        <p>웹사이트는 보안 때문에 바탕화면을 직접 바꿀 수 없어요. 앱을 한 번 설치하면 <b>완료</b> 버튼 한 번으로 바탕화면이 바뀌고, 이후 노래·사진을 바꾸면 자동으로 업데이트돼요.</p></div>
+        <a class="btn" href="${esc(isWin ? dl.windows : dl.mac)}">${isWin ? 'Windows용 설치 파일 받기 (.exe)' : 'Mac용 앱 받기 (.dmg)'}</a>
+        <p style="margin:0">${isWin ? '설치할 때 "PC 보호" 창이 뜨면 <b>추가 정보 → 실행</b>' : '처음 열 때 막히면 <b>시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기</b>'}</p></div>
+      <details class="more"><summary>프로그램 없이: 배경화면 앱으로 살아있는 바탕화면 만들기</summary><div style="display:grid;gap:12px;margin-top:10px">
+      <p class="hint" style="margin:0">컴퓨터는 이 화면을 <b>움직이는 배경화면</b>으로 그대로 깔 수 있어요. 바탕화면에서 바로 노래를 고르고, 지금 나오는 노래가 바탕화면에 떠요.</p>
+      <div class="field"><span>바탕화면 주소</span><div class="copy-row"><input readonly value="${esc(liveUrl)}"><button class="btn small" data-copy>복사</button></div></div>
+      ${isWin ? `<ol class="steps"><li><span>Microsoft Store에서 무료 앱 <b>Lively Wallpaper</b>를 설치해요</span></li>
+        <li><span>Lively 열기 → <b>＋ (배경화면 추가)</b> → 위 주소를 붙여 넣고 <b>→</b></span></li>
+        <li><span>추가된 배경을 눌러 <b>바탕화면으로 설정</b></span></li>
+        <li><span>소리가 안 나면 Lively <b>설정 → 오디오</b>에서 배경화면 소리를 켜요</span></li></ol>`
+      : `<ol class="steps"><li><span>App Store에서 무료 앱 <b>Plash</b>를 설치해요</span></li>
+        <li><span>위쪽 메뉴 막대의 Plash 아이콘 → <b>Add Website</b> → 위 주소를 붙여 넣기</span></li>
+        <li><span>바탕화면을 누르려면 Plash 메뉴에서 <b>Browsing Mode</b>를 켜요</span></li></ol>`}
+      <p class="hint" style="margin:0">⚠️ 배경화면 앱 안의 화면은 브라우저와 저장 공간이 따로예요. 처음 한 번 배경화면 안의 <b>⋯ → 위젯 꾸미기</b>에서 음악을 연결하거나, 설정의 <b>백업 파일</b>을 불러와 주세요.</p>
+      </div></details>
+      <details class="more"><summary>그냥 이미지로 바꾸고 싶다면</summary><p class="hint">아래 버튼으로 저장한 뒤 이미지를 오른쪽 클릭 → ${isWin ? '<b>바탕 화면 배경으로 설정</b>' : '<b>데스크탑 사진 설정</b>'}</p></details>`;
+  }
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  box.innerHTML = html + '<button class="btn" data-run>지금 화면을 배경화면으로 만들기</button>';
+  $('[data-run]', box).onclick = (e) => run(e.currentTarget);
+  $('[data-copy]', box)?.addEventListener('click', () => { navigator.clipboard?.writeText(liveUrl); toast('주소를 복사했어요'); });
+  openSheet(title, box);
+}
+$('#apply-btn').onclick = applyWallpaper;
+
+// ═════════════ 최애 ═════════════
+async function loadFavorites() {
+  favorites = await api('/api/favorites');
+  const opts = favorites.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join('');
+  $('#tl-fav').innerHTML = `<option value="">모든 최애</option>${opts}`;
+  $('#add-fav').innerHTML = `<option value="">최애 자동 연결</option>${opts}`;
+}
+function renderFavorites() {
+  const dday = (d) => Math.floor((Date.now() - new Date(d)) / 864e5) + 1;
+  $('#fav-list').innerHTML = favorites.length ? favorites.map((f) => `
+    <div class="fav" style="--c:${esc(f.color)}"><button class="x" data-del="${f.id}" aria-label="삭제">✕</button>
+      <div class="name">${esc(f.name)}</div><div class="al">${esc(f.aliases) || '&nbsp;'}</div>
+      <div class="nums">${f.since ? `<div><b>D+${dday(f.since).toLocaleString()}</b>입덕</div>` : ''}<div><b>${f.count.toLocaleString()}</b>기록</div></div>
+    </div>`).join('') : '<div class="empty">아직 최애가 없어요 💕</div>';
+  $$('[data-del]').forEach((b) => b.onclick = async () => {
+    if (!confirm('최애를 삭제할까요? (기록은 남아요)')) return;
+    await api(`/api/favorites/${b.dataset.del}`, { method: 'DELETE' });
+    await loadFavorites(); renderFavorites();
+  });
+}
+$('#fav-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/favorites', { json: Object.fromEntries(new FormData(e.target)) });
+    e.target.reset(); e.target.color.value = '#f2a7c3';
+    await loadFavorites(); renderFavorites();
+    toast(r.retagged ? `기존 기록 ${r.retagged}개를 연결했어요` : '최애를 추가했어요');
+  } catch (err) { toast(err.message); }
+};
+
+// ═════════════ 타임라인 ═════════════
+let tlKind = '', tlCursor = null, tlTimer, tlLastDay = '';
+$('#tl-kinds').innerHTML = `<button class="on" data-k="">전체</button>` + Object.entries(KINDS).map(([k, [l, i]]) => `<button data-k="${k}">${i} ${l}</button>`).join('');
+$$('#tl-kinds button').forEach((b) => b.onclick = () => { tlKind = b.dataset.k; $$('#tl-kinds button').forEach((x) => x.classList.toggle('on', x === b)); loadTimeline(true); });
+$('#tl-fav').onchange = () => loadTimeline(true);
+$('#tl-search').oninput = () => { clearTimeout(tlTimer); tlTimer = setTimeout(() => loadTimeline(true), 250); };
+$('#tl-more').onclick = () => loadTimeline(false);
+
+async function loadTimeline(reset) {
+  if (reset) { tlCursor = null; tlLastDay = ''; $('#timeline').innerHTML = ''; }
+  const p = new URLSearchParams({ limit: 50 });
+  if (tlKind) p.set('kind', tlKind);
+  if ($('#tl-fav').value) p.set('favorite', $('#tl-fav').value);
+  if ($('#tl-search').value) p.set('search', $('#tl-search').value);
+  if (tlCursor) p.set('before', tlCursor);
+  const items = await api(`/api/activities?${p}`);
+  if (reset && !items.length) $('#timeline').innerHTML = '<div class="empty">기록이 없어요<br><br>아래 <b>＋</b> 버튼으로 첫 기록을 남겨 보세요</div>';
+  let html = '';
+  for (const a of items) {
+    const d = new Date(a.occurred_at);
+    const day = d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
+    if (day !== tlLastDay) { html += `<div class="day">${day}</div>`; tlLastDay = day; }
+    const [label, ico] = KINDS[a.kind] || KINDS.memo;
+    const src = a.image_path ? LocalServer.photoUrl(a.id) : a.cover_url || null;
+    const sub = [a.artist, a.detail, a.amount ? `${a.amount.toLocaleString()}원` : null].filter(Boolean).map(esc).join(' · ');
+    html += `<div class="item"><div class="ico ${a.image_path ? 'zoom' : ''}" ${src ? `style="background-image:url('${src}')" data-src="${src}"` : ''}>${src ? '' : ico}</div>
+      <div class="body"><div class="t">${esc(a.title)}</div>
+      <div class="s">${a.favorite_name ? `<span class="pill" style="background:${esc(a.favorite_color)}">${esc(a.favorite_name)}</span>` : ''}${d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })} · ${label}${sub ? ' · ' + sub : ''}</div></div>
+      <button class="x" data-rm="${a.id}" aria-label="삭제">✕</button></div>`;
+  }
+  $('#timeline').insertAdjacentHTML('beforeend', html);
+  tlCursor = items.at(-1)?.occurred_at;
+  $('#tl-more').classList.toggle('hidden', items.length < 50);
+}
+$('#timeline').onclick = async (e) => {
+  const rm = e.target.closest('[data-rm]');
+  if (rm && confirm('이 기록을 삭제할까요?')) {
+    await api(`/api/activities/${rm.dataset.rm}`, { method: 'DELETE' });
+    rm.closest('.item').remove();
+  }
+  const z = e.target.closest('.ico.zoom');
+  if (z) { $('#lightbox img').src = z.dataset.src; $('#lightbox').classList.remove('hidden'); }
+};
+$('#lightbox').onclick = () => $('#lightbox').classList.add('hidden');
+
+// ═════════════ 기록 추가 ═════════════
+let addKind = 'event', pickedFiles = [];
+$('#kind-pick').innerHTML = Object.entries(KINDS).map(([k, [l, i]]) => `<button type="button" data-k="${k}" class="${k === addKind ? 'on' : ''}">${i} ${l}</button>`).join('');
+$$('#kind-pick button').forEach((b) => b.onclick = () => { addKind = b.dataset.k; $$('#kind-pick button').forEach((x) => x.classList.toggle('on', x === b)); });
+const fileInput = $('#add-form [name=photos]');
+function setFiles(files) {
+  pickedFiles = [...files].filter((f) => f.type.startsWith('image/'));
+  $('#previews').innerHTML = pickedFiles.slice(0, 30).map((f) => `<div style="background-image:url('${URL.createObjectURL(f)}')"></div>`).join('');
+  if (pickedFiles.length && (addKind === 'memo' || addKind === 'music')) $('#kind-pick [data-k=photo]').click();
+}
+fileInput.onchange = () => setFiles(fileInput.files);
+const drop = $('#drop');
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); setFiles(e.dataTransfer.files); };
+$('#add-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, fd = new FormData();
+  for (const n of ['title', 'artist', 'favorite_id', 'detail', 'amount']) if (f[n].value) fd.set(n, f[n].value);
+  if (f.occurred_at.value) fd.set('occurred_at', new Date(f.occurred_at.value).toISOString());
+  fd.set('kind', addKind);
+  for (const file of pickedFiles) fd.append('photos', await shrinkImage(file));
+  fd.set('file_dates', JSON.stringify(pickedFiles.map((file) => file.lastModified)));
+  try {
+    const r = await api('/api/activities', { method: 'POST', body: fd });
+    f.reset(); setFiles([]);
+    toast(`${r.added}개 기록했어요 ✨`);
+    desktopChanged();
+  } catch (err) { toast(err.message); }
+};
+
+// ═════════════ 연동 · 설정 ═════════════
+const ago = (t) => {
+  if (!t) return '';
+  const m = Math.round((Date.now() - new Date(t)) / 60e3);
+  return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`;
+};
+async function renderSettings() {
+  me = await api('/api/me');
+  const sp = me.integrations.spotify, lf = me.integrations.lastfm;
+  $('#sp-status').textContent = sp ? `연결됨 · 자동으로 기록 중${sp.last_synced_at ? ` (${ago(sp.last_synced_at)} 확인)` : ''}` : me.available.spotify ? '버튼 한 번으로 연결' : '아직 준비 중이에요 (config.js 설정 필요)';
+  $('#sp-connect').classList.toggle('hidden', !!sp);
+  $('#sp-connect').style.pointerEvents = me.available.spotify ? '' : 'none';
+  $('#sp-connect').style.opacity = me.available.spotify ? '' : '.4';
+  $('#sp-disconnect').classList.toggle('hidden', !sp);
+  $('#lf-status').textContent = lf ? `${lf.username} · 자동으로 기록 중${lf.last_synced_at ? ` (${ago(lf.last_synced_at)} 확인)` : ''}` : me.available.lastfm ? '멜론·애플뮤직·유튜브뮤직 사용자용' : '아직 준비 중이에요 (config.js 설정 필요)';
+  $('#lf-connect').classList.toggle('hidden', !!lf);
+  $('#lf-connect').disabled = !me.available.lastfm;
+  $('#lf-disconnect').classList.toggle('hidden', !lf);
+  $('#nick-input').value = me.display_name || '';
+  renderInstall();
+  renderDeskPanel();
+}
+const disconnect = (p, name) => async () => {
+  if (!confirm(`${name} 연결을 해제할까요? (이미 가져온 기록은 남아요)`)) return;
+  await api(`/api/integrations/${p}`, { method: 'DELETE' });
+  renderSettings();
+};
+$('#sp-disconnect').onclick = disconnect('spotify', 'Spotify');
+$('#lf-disconnect').onclick = disconnect('lastfm', 'Last.fm');
+$('#lf-connect').onclick = () => {
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<p class="hint" style="margin:0">멜론·애플뮤직·유튜브뮤직 등에서 Last.fm 기록(스크로블)을 켜 두었다면, Last.fm 아이디만 적으면 돼요.</p>
+    <input placeholder="Last.fm 아이디" autocapitalize="off" autocomplete="off"><button class="btn">연결하기</button>`;
+  $('button', box).onclick = async () => {
+    const btn = $('button', box);
+    btn.disabled = true; btn.textContent = '가져오는 중…';
+    try {
+      const r = await api('/api/integrations/lastfm', { json: { username: $('input', box).value } });
+      closeSheet(); toast(`연결 완료! ${r.added.toLocaleString()}곡을 가져왔어요`); renderSettings();
+    } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = '연결하기'; }
+  };
+  openSheet('Last.fm 연결', box);
+};
+$('#sp-files').onchange = async (e) => {
+  const fd = new FormData();
+  [...e.target.files].forEach((f) => fd.append('files', f));
+  toast('가져오는 중…');
+  try {
+    const r = await api('/api/import/spotify-history', { method: 'POST', body: fd });
+    toast(`${r.added.toLocaleString()}곡을 새로 가져왔어요`);
+  } catch (err) { toast(err.message); }
+  e.target.value = '';
+};
+$('#nick-input').onchange = async (e) => { await api('/api/me', { method: 'PUT', json: { display_name: e.target.value.trim() } }); me = await api('/api/me'); toast('닉네임을 바꿨어요'); };
+$('#backup-btn').onclick = async () => {
+  toast('백업 파일 만드는 중…');
+  const data = await api('/api/backup');
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const name = `덕질로그-백업-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([blob], name, { type: 'application/json' });
+  if ((IS_IOS || IS_ANDROID) && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+};
+$('#restore-file').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f || !confirm('백업을 불러오면 지금 이 기기의 기록은 백업 내용으로 바뀌어요. 계속할까요?')) return;
+  const fd = new FormData();
+  fd.set('file', f);
+  try { await api('/api/restore', { method: 'POST', body: fd }); toast('백업을 불러왔어요'); me = await api('/api/me'); await loadFavorites(); renderSettings(); }
+  catch (err) { toast(err.message); }
+};
+$('#wipe-btn').onclick = async () => {
+  if (prompt('이 기기의 기록·사진이 모두 지워져요. 지우려면 "삭제"라고 입력해 주세요') !== '삭제') return;
+  await api('/api/me', { method: 'DELETE' });
+  location.reload();
+};
+$$('.sp-start').forEach((b) => b.onclick = startSpotify);
+
+// ───────────── 홈 화면에 앱 설치 (PWA) ─────────────
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (view === 'settings') renderInstall(); });
+addEventListener('appinstalled', () => { toast('설치 완료! 홈 화면에서 열어 보세요'); installEvt = null; renderInstall(); });
+function renderInstall() {
+  const btn = $('#install-btn');
+  if (STANDALONE) { $('#install-hint').textContent = '이미 앱으로 쓰고 있어요 ✓'; btn.classList.add('hidden'); return; }
+  btn.classList.remove('hidden');
+  btn.textContent = IS_IOS || IS_ANDROID || installEvt ? '홈 화면에 추가' : '컴퓨터에 앱으로 설치';
+}
+$('#install-btn').onclick = async () => {
+  if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; return renderInstall(); }
+  const inApp = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER|Line\//i.test(UA);
+  const steps = inApp ? ['지금은 앱 안의 브라우저로 열려 있어요', `오른쪽 위 <b>⋮</b> 또는 <b>공유</b> 메뉴에서 <b>${IS_IOS ? 'Safari' : 'Chrome'}로 열기</b>를 눌러요`, '열린 화면에서 다시 이 버튼을 눌러 주세요']
+    : IS_IOS ? ['Safari 아래쪽의 <b>공유</b> 버튼 (네모에 위쪽 화살표)을 눌러요', '목록을 내려서 <b>홈 화면에 추가</b>를 눌러요', '오른쪽 위 <b>추가</b>를 누르면 홈 화면에 아이콘이 생겨요']
+    : IS_ANDROID ? ['Chrome 오른쪽 위 <b>⋮</b> 메뉴를 눌러요', '<b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 눌러요', '<b>설치</b>를 누르면 홈 화면에 아이콘이 생겨요']
+    : ['Chrome·Edge 주소창 오른쪽의 <b>설치</b> 아이콘을 눌러요', '또는 메뉴 → <b>앱 설치</b> / <b>앱으로 이 사이트 설치</b>'];
+  openSheet('앱으로 설치하기', `<ol class="steps">${steps.map((s) => `<li><span>${s}</span></li>`).join('')}</ol>`);
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+
+// ═════════════ 노트북 바탕화면 자동 적용 (덕질로그 연결 프로그램으로 열었을 때) ═════════════
+let DESKTOP = null, deskTimer = null, lastApply = 0, applying = false;
+async function checkDesktop() {
+  try {
+    const r = await fetch('/api/desktop/status');
+    if (r.ok) DESKTOP = await r.json();
+  } catch {}
+  $('#desk-panel').classList.toggle('hidden', !DESKTOP);
+}
+const autoWallOn = () => DESKTOP && localStorage.getItem('desk-setup') && localStorage.getItem('auto-wall') !== 'off';
+
+// 무언가 바뀌면 (노래 고르기, 사진 추가, 위젯 편집, 배경 변경) 잠깐 기다렸다가 바탕화면 다시 만들기
+function desktopChanged() {
+  if (!autoWallOn() || Date.now() - lastApply < 2500) return;
+  clearTimeout(deskTimer);
+  deskTimer = setTimeout(() => applyDesktopNow({ quiet: true }).catch(() => {}), 1500);
+}
+
+async function applyDesktopNow({ quiet = false } = {}) {
+  if (applying) return;
+  applying = true;
+  try {
+    // 최신 기록으로 다시 계산 (방금 추가한 사진·노래 반영), 꾸민 설정은 지금 화면 그대로
+    const fresh = await api(`/api/recap?year=${recapYear}`);
+    if (!R) { S = fresh.settings || {}; S.w ||= {}; }
+    R = { ...fresh, settings: S };
+    const nc = musicScreen() ? nowForScreen().cover : null;
+    if (nc) await analyze(Recap.imgUrl({ cover: nc }));
+    if (S.theme) { const u = S.theme.src === 'song' && currentNow()?.cover ? currentNow().cover : Recap.imgUrl(Recap.merged(R, S)[S.theme.src]); if (u) await analyze(Recap.imgUrl({ cover: u })); }
+    // 이 노트북 화면 비율·해상도에 딱 맞게 (진짜 메뉴바·작업 표시줄이 있으니 가짜 장식은 빼고)
+    const sw = screen.width, sh = screen.height, dpr = Math.min(devicePixelRatio || 1, 2);
+    const W = 1280, H = Math.max(720, Math.round((W * sh) / sw));
+    const desk = renderScreen('mac', { noChrome: true }).el;
+    desk.style.width = `${W}px`; desk.style.height = `${H}px`;
+    const holder = document.createElement('div');
+    holder.style.cssText = `position:fixed;left:-30000px;top:0;width:${W}px;height:${H}px`;
+    holder.append(desk);
+    document.body.append(holder);
+    let blob;
+    try {
+      const canvas = await html2canvas(desk, { scale: (sw * dpr) / W, useCORS: true, backgroundColor: null, width: W, height: H, logging: false });
+      blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    } finally { holder.remove(); }
+    const r = await fetch('/api/desktop/wallpaper', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '바탕화면을 바꾸지 못했어요');
+    lastApply = Date.now();
+    toast(quiet ? '💻 바탕화면을 업데이트했어요' : '💻 노트북 바탕화면에 적용했어요!');
+  } catch (e) {
+    toast(e.message);
+    throw e;
+  } finally { applying = false; }
+}
+
+// 처음 한 번: '완료'를 누르면 바로 바탕화면 + 앞으로 자동 업데이트 + 컴퓨터 켤 때 자동 실행
+function desktopSetupSheet() {
+  const mac = DESKTOP?.os === 'darwin';
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  box.innerHTML = `<p class="hint" style="margin:0"><b>완료</b>를 누르면 지금 화면이 바로 이 노트북의 바탕화면이 돼요.<br>
+      그다음부터는 이 창에서 <b>노래를 고르거나 사진·기록을 추가하면 바탕화면도 자동으로 바뀌어요.</b> 지금 나오는 노래도 바탕화면에 떠요.</p>
+    <label class="switch-row"><input type="checkbox" id="setup-autostart" checked><span class="sw"></span><span>컴퓨터를 켤 때 자동으로 실행 <small>(다시 켤 필요 없어요)</small></span></label>
+    ${mac ? '<p class="hint" style="margin:0">🍎 처음 한 번 <b>"System Events를 제어하려고 합니다"</b> 창이 뜨면 <b>허용</b>을 눌러 주세요.</p>' : ''}
+    <button class="btn" data-done>완료</button>
+    <button class="btn ghost" data-later>나중에</button>`;
+  $('[data-done]', box).onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = '적용하는 중…';
+    try {
+      localStorage.setItem('desk-setup', '1');
+      localStorage.setItem('auto-wall', 'on');
+      await fetch('/api/desktop/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: $('#setup-autostart', box).checked }) }).catch(() => {});
+      await applyDesktopNow();
+      lastApply = Date.now();
+      closeSheet();
+    } catch { btn.disabled = false; btn.textContent = '다시 시도'; }
+  };
+  $('[data-later]', box).onclick = () => { localStorage.setItem('desk-asked', '1'); closeSheet(); };
+  openSheet('💻 이 노트북 바탕화면으로 쓸까요?', box);
+  $('#sheet-done').classList.add('hidden'); // '완료'는 아래 버튼 하나만
+}
+function maybeDesktopSetup() {
+  if (DESKTOP && !localStorage.getItem('desk-setup') && !localStorage.getItem('desk-asked')) setTimeout(desktopSetupSheet, 600);
+}
+
+// 설정 화면의 '노트북 바탕화면' 칸
+async function renderDeskPanel() {
+  if (!DESKTOP) return;
+  DESKTOP = await (await fetch('/api/desktop/status')).json();
+  $('#auto-wall').checked = !!autoWallOn();
+  $('#autostart').checked = !!DESKTOP.autostart;
+  $('#desk-folder').textContent = DESKTOP.folder;
+}
+$('#auto-wall').onchange = (e) => {
+  localStorage.setItem('auto-wall', e.target.checked ? 'on' : 'off');
+  if (e.target.checked) { localStorage.setItem('desk-setup', '1'); applyDesktopNow().catch(() => {}); }
+};
+$('#autostart').onchange = async (e) => {
+  const r = await fetch('/api/desktop/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: e.target.checked }) });
+  toast(r.ok ? (e.target.checked ? '컴퓨터를 켤 때 자동으로 실행돼요' : '자동 실행을 껐어요') : '바꾸지 못했어요');
+};
+$('#desk-apply').onclick = () => applyDesktopNow().catch(() => {});
+
+boot();

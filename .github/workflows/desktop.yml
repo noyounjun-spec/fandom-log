@@ -1,0 +1,45 @@
+# 노트북 앱 만들기: main에 올리면 Windows 설치 파일(.exe)과 Mac 앱(.dmg)을 만들어
+# Releases의 'desktop-latest'에 올려요
+name: 노트북 앱 만들기
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'server.js', 'public/**', 'package.json', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: desktop-build
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+            file: dist/FandomLog-Setup.exe
+          - os: macos-latest
+            target: --mac
+            file: dist/FandomLog-mac.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npx electron-builder ${{ matrix.target }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: 덕질로그 노트북 앱 (최신)
+          body: |
+            ## 덕질로그 노트북 앱
+            - **Windows**: `FandomLog-Setup.exe`를 받아 실행하세요. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요.
+            - **Mac**: `FandomLog-mac.dmg`를 열고 덕질로그를 응용 프로그램 폴더로 옮기세요. 처음 열 때 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 누르세요.
+          files: ${{ matrix.file }}
+          make_latest: true
