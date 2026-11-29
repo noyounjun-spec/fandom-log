@@ -661,3 +661,29 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .hud.dark .hud-item:hover { background: rgba(255,255,255,.22); }
 .hud-item b { color: inherit; } .hud-item small { color: inherit; opacity: .65; }
 .hud-empty { color: inherit; opacity: .7; }
+
+/* ═══════ 최애 동그라미 ═══════ */
+.w-fav.has-members .fv-wrap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 34px 12px 12px; background: linear-gradient(180deg, transparent, rgba(0,0,0,.45)); }
+.w-fav.has-members.noimg .fv-wrap { top: 34px; bottom: auto; background: none; display: grid; place-items: center; height: calc(100% - 34px); padding-top: 0; }
+.fv-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 12px; }
+.fv { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 62px; cursor: pointer; }
+.fv-c { width: 56px; height: 56px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.9); background: rgba(255,255,255,.35); display: grid; place-items: center; overflow: hidden;
+  font-size: 20px; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.18); flex: none; }
+.fv-c i { display: block; width: 100%; height: 100%; background-size: cover; background-position: center; }
+.fv small { font-size: 11px; font-weight: 500; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.45); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-fav.has-members.noimg .fv small { color: var(--g-ink); text-shadow: none; }
+.w-fav.has-members.noimg .fv-c { border-color: rgba(255,255,255,.7); color: var(--g-sub); }
+.fv.add .fv-c, .fv.more .fv-c { border-style: dashed; font-size: 18px; background: rgba(255,255,255,.18); }
+.iphone .fv, .android .fv { width: 46px; } .iphone .fv-c, .android .fv-c { width: 40px; height: 40px; font-size: 15px; } .iphone .fv small, .android .fv small { font-size: 9.5px; }
+.iphone .fv-row, .android .fv-row { gap: 6px; }
+/* 동그라미 편집 창 */
+.fv-edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; }
+.fv-e { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.fv-c.big { width: 84px; height: 84px; border: 3px solid var(--accent-deep); background: var(--field); color: var(--sub); cursor: pointer; font-size: 26px; box-shadow: none; }
+.fv-c.big span { display: grid; place-items: center; line-height: 1.1; } .fv-c.big small { font-size: 11px; }
+.fv-c.big.add { border-style: dashed; }
+.fv-e input { width: 100%; text-align: center; padding: 7px 8px; font-size: 14px; }
+.fv-e > small { font-size: 12px; color: var(--sub); }
+.fv-del { position: absolute; top: -4px; right: 6px; width: 24px; height: 24px; border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; cursor: pointer; }
+.crop-frame.round .crop-grid { border-radius: 50%; }
+.crop-frame.round { border-radius: 50%; }
