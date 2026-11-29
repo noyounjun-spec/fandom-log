@@ -205,7 +205,20 @@ function drawRecap() {
   renderBackgrounds();
 }
 addEventListener('resize', () => { if (R) redraw(); });
-function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') drawRecap(); if (typeof applyHudTheme === 'function') applyHudTheme(); }
+// 화면 다시 그리기: 짧은 사이에 여러 번 부르면 한 번만 (글자 칠 때·노래 바뀔 때 버벅이지 않게)
+// 숨겨진 창은 그리지 않고 있다가 다시 보일 때 한 번에
+const WALL_WIN = new URLSearchParams(location.search).has('wallpaper');
+let rdQueued = false, rdDirty = false;
+function redrawNow() { rdQueued = false; if (view === 'live') drawLive(); else if (view === 'recap') drawRecap(); if (typeof applyHudTheme === 'function') applyHudTheme(); }
+function redraw() {
+  if (document.visibilityState === 'hidden' && !WALL_WIN) { rdDirty = true; return; }
+  if (rdQueued) return;
+  rdQueued = true;
+  const run = () => { if (rdQueued) redrawNow(); };
+  requestAnimationFrame(run);
+  setTimeout(run, 80);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rdDirty) { rdDirty = false; redrawNow(); } });
 function setDevice(d) { device = d; S.device = d; drawRecap(); saveSettings(); }
 $$('#group-seg button').forEach((b) => b.onclick = () => setDevice(GROUPS[b.dataset.g].includes(device) ? device : GROUPS[b.dataset.g][0]));
 
@@ -1145,6 +1158,32 @@ $('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.to
 $('#yt-open').onclick = () => YTP.track && window.open(YTP.track.link || `https://www.youtube.com/watch?v=${YTP.track.youtube}`, '_blank');
 
 // 고른 곡 바로 틀기: 유튜브면 전곡, 아니면 30초 미리듣기
+// ───────────── 화면 자동 업데이트 ─────────────
+// 노트북 앱·홈 화면 앱은 며칠씩 켜 두니까, 웹사이트가 새 버전이 되면 스스로 새로 고침해요.
+// 노래가 나오는 중이거나, 창을 열어 쓰는 중이거나, 글자를 치는 중에는 기다렸다가 해요.
+let BUILD = null, buildNew = false;
+async function checkBuild() {
+  if (location.protocol === 'file:') return;
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (!BUILD) BUILD = v; else if (v && v !== BUILD) buildNew = true;
+  } catch {}
+  maybeReloadForUpdate();
+}
+function maybeReloadForUpdate() {
+  if (!buildNew) return;
+  const busy = P.playing || YTP.playing || $('#sheet').classList.contains('open') || ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+  if (busy) return;
+  // 노래가 나오는 창은 소리를 끊지 않게, 다른 창이 새로 고치는 동안 그대로
+  if (IS_OVERLAY && document.visibilityState === 'visible') return;
+  location.reload();
+}
+setTimeout(checkBuild, 20e3);
+setInterval(checkBuild, 15 * 60e3);
+setInterval(maybeReloadForUpdate, 60e3);
+
 // ───────────── 한 번에 한 곡만 ─────────────
 // 여러 창(노트북 앱의 바탕화면·꾸미기·메인 창, 브라우저 탭)이 플레이어 하나를 같이 써요:
 // 어느 창에서 틀면 다른 창의 소리는 멈추고, 모든 창에 '지금 나오는 곡'이 똑같이 보여요.
