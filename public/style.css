@@ -497,3 +497,23 @@ body.live-mode .wrap { padding: 0; max-width: none; }
 /* 직캠 재생 창 */
 .fancam { aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; }
 .fancam iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+/* ═══════ '올해의 앨범' 자리 = 음악 플레이어 ═══════ */
+.mp { margin-top: 8px; }
+.mp-time { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--g-sub); font-variant-numeric: tabular-nums; }
+.mp-track { flex: 1; height: 4px; border-radius: 2px; background: var(--g-line); overflow: hidden; }
+.mp-track i { display: block; height: 100%; background: var(--g-ink); opacity: .7; }
+.mp-ctrl { display: flex; align-items: center; gap: 16px; margin-top: 6px; font-size: 13px; }
+.mp-ctrl .big { font-size: 18px; width: 30px; height: 30px; border-radius: 50%; background: #fa2d48; color: #fff; display: grid; place-items: center; font-size: 11px; padding-left: 1px; }
+.mp-ctrl .mp-pick { margin-left: auto; font-size: 10.5px; padding: 4px 10px; border-radius: 999px; background: var(--g-soft); color: var(--g-ink); white-space: nowrap; }
+.w-album.is-playing .al-kick { color: #fa2d48; font-weight: 500; }
+.iphone .w-album .mp-ctrl, .android .w-album .mp-ctrl { gap: 12px; }
+.iphone .w-album .mp-pick, .android .w-album .mp-pick { font-size: 9.5px; padding: 3px 8px; }
+.mac .w-album .tracks, .win .w-album .tracks, .tab .w-album .tracks { margin-top: 6px; }
+.w-song .ctrls { justify-content: flex-start; }
+.w-song .ctrls .tg { font-size: 11px; padding: 3px 10px; border-radius: 999px; background: var(--g-soft); }
+/* 바탕화면에서 꾸미기 (노트북 앱) */
+.live-close { position: absolute; right: 16px; top: 16px; z-index: 5; border: none; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 13px;
+  background: rgba(255,255,255,.45); color: #1d1d1f; cursor: pointer; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+#view-live.dark .live-close { background: rgba(255,255,255,.18); color: #fff; }
+@media (max-width: 500px) { .yt-holder:not(.big) { width: 176px; } .yt-head span { font-size: 10.5px; } }

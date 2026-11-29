@@ -1,5 +1,5 @@
 // 홈 화면 앱용: 화면 파일을 기기에 저장해 두고, 인터넷이 없어도 열리게 함
-const CACHE = 'fandom-log-v7';
+const CACHE = 'fandom-log-v8';
 const SHELL = ['./', './index.html', './style.css', './app.js', './recap.js', './local-server.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './vendor/pretendard/pretendard.css', './vendor/html2canvas.min.js'];
 

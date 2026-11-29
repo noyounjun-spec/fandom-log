@@ -6,4 +6,5 @@ contextBridge.exposeInMainWorld('fandomDesktop', {
   status: () => ipcRenderer.invoke('desk:status'),
   setWallpaper: (bytes) => ipcRenderer.invoke('desk:wallpaper', bytes),
   setAutostart: (enable) => ipcRenderer.invoke('desk:autostart', !!enable),
+  hideOverlay: () => ipcRenderer.invoke('desk:overlay-hide'),
 });
