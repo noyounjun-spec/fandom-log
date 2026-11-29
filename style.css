@@ -626,3 +626,38 @@ body.live-mode .wrap { padding: 0; max-width: none; }
 .pl .rk-no { font-weight: 500; color: var(--g-ink); }
 .pl li.playing .rk-no { color: #fa2d48; }
 input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; border: none; background: none; accent-color: #fa2d48; height: 28px; }
+/* 음악 버튼: 10초 이동 */
+.mp-ctrl { gap: 13px; }
+.mp-ctrl .sk { font-size: 10.5px; font-weight: 500; padding: 3px 6px; border-radius: 8px; background: var(--g-soft); white-space: nowrap; }
+.mp-ctrl .mp-chips { margin-left: auto; display: flex; gap: 5px; }
+.mp-ctrl .mp-chips .mp-chip { margin-left: 0 !important; }
+.iphone .w-music .mp-chips, .android .w-music .mp-chips { display: none; } /* 폰: 커버를 누르면 고르기 */
+.iphone .mp-ctrl, .android .mp-ctrl { gap: 11px; }
+
+/* ═══════ 폴더 화면: 노래에 따라 바뀌는 바탕화면처럼 (자비스 스타일 대신) ═══════ */
+.hud { background: var(--hud-wall, linear-gradient(155deg, #d6e4fa, #a6c2ee)); background-size: cover; background-position: center; color: var(--ink); transition: opacity .25s; }
+.hud::before { opacity: 1; background: rgba(255,255,255,.12); }
+.hud.dark { color: #fff; } .hud.dark::before { background: rgba(0,0,0,.28); }
+.hud-panel { border: 1px solid rgba(255,255,255,.45); border-radius: 26px; background: rgba(255,255,255,.34); box-shadow: 0 20px 60px rgba(0,0,0,.18);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+.hud.dark .hud-panel { background: rgba(28,24,36,.34); border-color: rgba(255,255,255,.22); }
+.hud-scan { display: none; }
+.hud-head { border-bottom-color: rgba(255,255,255,.35); }
+.hud-ring { border: none; border-radius: 18px; background: rgba(255,255,255,.4); font-size: 30px; }
+.hud-ring::before, .hud-ring::after { display: none; }
+.hud-kick { letter-spacing: .04em; font-size: 12px; color: inherit; opacity: .75; }
+.hud-np { opacity: .9; }
+.hud-name { color: inherit; text-shadow: none; font-weight: 600; }
+.hud-crumbs, .hud-stats div span { color: inherit; opacity: .7; }
+.hud-crumbs span:hover { color: inherit; opacity: 1; text-decoration: underline; }
+.hud-stats div b { color: inherit; }
+.hud-btns { border-bottom-color: rgba(255,255,255,.25); }
+.hud-btn { border-color: rgba(255,255,255,.55); background: rgba(255,255,255,.35); color: inherit; }
+.hud-btn:hover { background: rgba(255,255,255,.55); }
+.hud.dark .hud-btn { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.3); }
+.hud-item { border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.32); border-radius: 18px; box-shadow: 0 4px 14px rgba(0,0,0,.06); }
+.hud-item:hover { border-color: rgba(255,255,255,.9); background: rgba(255,255,255,.5); box-shadow: 0 8px 22px rgba(0,0,0,.12); transform: translateY(-2px); }
+.hud.dark .hud-item { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); }
+.hud.dark .hud-item:hover { background: rgba(255,255,255,.22); }
+.hud-item b { color: inherit; } .hud-item small { color: inherit; opacity: .65; }
+.hud-empty { color: inherit; opacity: .7; }
