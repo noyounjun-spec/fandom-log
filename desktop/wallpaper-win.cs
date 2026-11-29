@@ -106,6 +106,17 @@ public static class FandomWall
         Emit("LOG attach worker=" + worker.ToString("X") + " in=" + ClassOf(GetAncestor(worker, 1)) + " setparent=" + prev.ToString("X") + " err=" + err + " parent-now=" + real.ToString("X") + " rect=" + x + "," + y + "," + w + "x" + h);
         return real == worker ? "OK" : "ERR SetParent failed (err " + err + ")";
     }
+    // ── 새 방식: 덕질로그 창을 '모든 창의 맨 아래'로 (바탕화면 위, 다른 프로그램 아래) ──
+    // 창이 진짜 클릭을 그대로 받아서 가장 확실해요
+    public static string SendToBottom(long hwnd)
+    {
+        PixelPerfect();
+        IntPtr h = new IntPtr(hwnd);
+        if (!IsWindow(h)) return "ERR bad window";
+        // HWND_BOTTOM(1), 위치·크기 그대로(1|2), 활성화 안 함(0x10)
+        bool ok = SetWindowPos(h, new IntPtr(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        return ok ? "OK" : "ERR SetWindowPos " + Marshal.GetLastWin32Error();
+    }
     public static void Detach()
     {
         if (target != IntPtr.Zero) SetParent(target, IntPtr.Zero);

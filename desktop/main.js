@@ -274,6 +274,13 @@ function forwardEvent(line) {
 if (wallWin) { wallWin.onEvent(forwardEvent); wallWin.onLog(wlog); }
 if (FAKE_WALL) global.__forwardWallEvent = forwardEvent; // 개발용 시험
 
+// 새 방식: 덕질로그 바탕화면을 '모든 창의 맨 아래' 전체 화면 창으로 띄워요.
+// 다른 프로그램은 그 위에 뜨고, 이 창은 진짜 클릭을 그대로 받아요 (전달·흉내 없음).
+let bottomTimer = null, wallId = null;
+async function keepAtBottom() {
+  if (!wall || !wallWin || !wallId) return;
+  try { const r = await wallWin.bottom(wallId); if (r !== 'OK') wlog(`맨 아래로: ${r}`); } catch (e) { wlog(`맨 아래로 실패: ${e.message}`); }
+}
 async function startLiveWallpaper() {
   if (wall) return { ok: true };
   if (!wallWin && !FAKE_WALL) return { ok: false, error: '이 기능은 Windows에서 돼요. Mac은 바탕화면 꾸미기(단축키)를 써 주세요' };
@@ -281,8 +288,10 @@ async function startLiveWallpaper() {
   wallScale = d.scaleFactor || 1;
   liveError = null;
   wall = new BrowserWindow({
-    ...d.bounds, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, focusable: false, show: false, backgroundColor: '#1d1d1f', title: '덕질로그 살아있는 바탕화면', icon: ICON,
+    ...d.workArea, // 작업 표시줄은 가리지 않게
+    frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, focusable: false, // 눌러도 앞으로 나오지 않는 창 (다른 프로그램 아래에 그대로)
+    show: false, backgroundColor: '#1d1d1f', title: '덕질로그 바탕화면', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   wall.loadURL(`${base()}?wallpaper=1#live`);
@@ -290,34 +299,33 @@ async function startLiveWallpaper() {
     if (isMainFrame && url.startsWith(REMOTE)) wall.loadURL(`${LOCAL}?wallpaper=1#live`);
   });
   guard(wall);
-  wall.on('closed', () => { wall = null; });
+  wall.on('closed', () => { wall = null; wallId = null; clearInterval(bottomTimer); });
   await new Promise((r) => wall.once('ready-to-show', r));
   wall.showInactive();
-  wlog('바탕화면 창 만듦');
+  wlog(`바탕화면 창 만듦 (맨 아래 방식) ${JSON.stringify(d.workArea)} scale=${wallScale}`);
   if (!wallWin) return { ok: true }; // 개발용
   try {
     const hwnd = wall.getNativeWindowHandle();
-    const id = hwnd.length >= 8 ? hwnd.readBigUInt64LE(0) : BigInt(hwnd.readUInt32LE(0));
-    // 화면 위치를 실제 픽셀로 (바탕화면 층은 모든 모니터를 합친 좌표라서 맨 왼쪽·위를 기준으로)
-    const all = screen.getAllDisplays().map((x) => screen.dipToScreenRect(null, x.bounds));
-    const left = Math.min(...all.map((r) => r.x)), top = Math.min(...all.map((r) => r.y));
-    const pr = screen.dipToScreenRect(null, d.bounds);
-    wlog(`attach hwnd=${id} rect=${pr.x - left},${pr.y - top},${pr.width}x${pr.height} scale=${wallScale}`);
-    const r = await wallWin.attach(id.toString(), { x: pr.x - left, y: pr.y - top, width: pr.width, height: pr.height });
-    wlog(`attach result: ${r}`);
+    wallId = (hwnd.length >= 8 ? hwnd.readBigUInt64LE(0) : BigInt(hwnd.readUInt32LE(0))).toString();
+    const r = await wallWin.bottom(wallId);
+    wlog(`맨 아래로 보내기: ${r}`);
+    if (r !== 'OK') liveError = r;
+    // 혹시 앞으로 나오면 다시 맨 아래로 (2초마다 확인, 눌렀을 때도)
+    clearInterval(bottomTimer);
+    bottomTimer = setInterval(keepAtBottom, 2000);
+    wall.on('focus', keepAtBottom);
+    wall.on('show', keepAtBottom);
     if (prefs.hideIcons) await wallWin.icons(false);
-    if (r !== 'OK') { liveError = r; wlog(`확인 결과가 OK가 아니지만 창은 그대로 둬요: ${r}`); }
-    return { ok: true, warning: r !== 'OK' ? r : undefined };
+    return { ok: true };
   } catch (err) {
-    console.error('살아있는 바탕화면 실패:', err.message);
     wlog(`실패: ${err.message}`);
     liveError = err.message;
-    wall?.destroy(); wall = null;
-    return { ok: false, error: `바탕화면에 넣지 못했어요 (${err.message})` };
+    return { ok: true, warning: err.message }; // 창은 그대로 (맨 아래로만 못 보냄)
   }
 }
 async function stopLiveWallpaper() {
-  if (wallWin) { try { await wallWin.detach(); await wallWin.icons(true); } catch {} }
+  clearInterval(bottomTimer);
+  if (wallWin) { try { await wallWin.icons(true); } catch {} }
   wall?.destroy(); wall = null;
   refreshStaticWallpaper();
   return { ok: true };

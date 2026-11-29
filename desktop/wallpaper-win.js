@@ -15,6 +15,7 @@ while ($true) {
   try {
     switch ($p[0]) {
       'attach' { $r = [FandomWall]::Attach([long]$p[1], [int]$p[2], [int]$p[3], [int]$p[4], [int]$p[5]); if ($r -eq 'OK') { [FandomWall]::StartForwarding() }; [Console]::Out.WriteLine($r) }
+      'bottom' { [Console]::Out.WriteLine([FandomWall]::SendToBottom([long]$p[1])) }
       'detach' { [FandomWall]::StopForwarding(); [FandomWall]::Detach(); [Console]::Out.WriteLine('OK') }
       'icons'  { [Console]::Out.WriteLine([string][FandomWall]::ShowIcons($p[1] -eq 'show')) }
       default  { [Console]::Out.WriteLine('ERR unknown') }
@@ -64,6 +65,7 @@ async function send(cmd) {
 module.exports = {
   // hwnd: 덕질로그 창 번호, rect: 화면 위치(실제 픽셀)
   attach: (hwnd, r) => send(`attach ${hwnd} ${r.x} ${r.y} ${r.width} ${r.height}`),
+  bottom: (hwnd) => send(`bottom ${hwnd}`),
   detach: () => (ps ? send('detach') : Promise.resolve('OK')),
   icons: (show) => send(`icons ${show ? 'show' : 'hide'}`),
   stop: () => { try { ps?.stdin.end(); } catch {} },
