@@ -20,7 +20,9 @@ public static class FandomWall
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
-    [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
@@ -38,6 +40,8 @@ public static class FandomWall
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
+    // 노트북 화면 배율(125%·150% 등)과 상관없이 실제 픽셀 좌표로 계산하도록 (-4 = 모니터별 DPI 인식 v2)
+    static void PixelPerfect() { try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { } }
     static string ClassOf(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
 
     // ── 바탕화면 그림 자리(WorkerW) 찾기 ──
@@ -89,13 +93,18 @@ public static class FandomWall
     static IntPtr target;
     public static string Attach(long hwnd, int x, int y, int w, int h)
     {
+        PixelPerfect();
         IntPtr worker = FindWorkerW();
         if (worker == IntPtr.Zero) return "ERR no WorkerW";
         target = new IntPtr(hwnd);
-        SetParent(target, worker);
+        if (!IsWindow(target)) return "ERR bad window " + hwnd;
+        IntPtr prev = SetParent(target, worker);
+        int err = Marshal.GetLastWin32Error();
         SetWindowPos(target, IntPtr.Zero, x, y, w, h, 0x0040 | 0x0004 | 0x0010); // 보이기 · 순서 유지 · 활성화 안 함
-        Emit("LOG attach worker=" + worker.ToString("X") + " (" + ClassOf(GetParent(worker)) + ") parent-now=" + GetParent(target).ToString("X") + " icons=" + (FindIconList() != IntPtr.Zero));
-        return GetParent(target) == worker ? "OK" : "ERR SetParent failed";
+        // GetParent는 이런 창에서 진짜 부모를 안 알려 줘서, GetAncestor(1 = 진짜 부모)로 확인
+        IntPtr real = GetAncestor(target, 1);
+        Emit("LOG attach worker=" + worker.ToString("X") + " in=" + ClassOf(GetAncestor(worker, 1)) + " setparent=" + prev.ToString("X") + " err=" + err + " parent-now=" + real.ToString("X") + " rect=" + x + "," + y + "," + w + "x" + h);
+        return real == worker ? "OK" : "ERR SetParent failed (err " + err + ")";
     }
     public static void Detach()
     {
@@ -145,6 +154,7 @@ public static class FandomWall
         if (hook != IntPtr.Zero) return;
         Thread t = new Thread(delegate ()
         {
+            PixelPerfect();
             proc = new HookProc(OnMouse);
             hookThread = GetCurrentThreadId();
             hook = SetWindowsHookEx(14, proc, GetModuleHandle(null), 0); // 14 = 마우스(전체)

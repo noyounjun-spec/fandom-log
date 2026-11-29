@@ -305,9 +305,9 @@ async function startLiveWallpaper() {
     wlog(`attach hwnd=${id} rect=${pr.x - left},${pr.y - top},${pr.width}x${pr.height} scale=${wallScale}`);
     const r = await wallWin.attach(id.toString(), { x: pr.x - left, y: pr.y - top, width: pr.width, height: pr.height });
     wlog(`attach result: ${r}`);
-    if (r !== 'OK') throw new Error(r);
     if (prefs.hideIcons) await wallWin.icons(false);
-    return { ok: true };
+    if (r !== 'OK') { liveError = r; wlog(`확인 결과가 OK가 아니지만 창은 그대로 둬요: ${r}`); }
+    return { ok: true, warning: r !== 'OK' ? r : undefined };
   } catch (err) {
     console.error('살아있는 바탕화면 실패:', err.message);
     wlog(`실패: ${err.message}`);
