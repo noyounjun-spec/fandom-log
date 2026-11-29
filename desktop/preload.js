@@ -7,4 +7,11 @@ contextBridge.exposeInMainWorld('fandomDesktop', {
   setWallpaper: (bytes) => ipcRenderer.invoke('desk:wallpaper', bytes),
   setAutostart: (enable) => ipcRenderer.invoke('desk:autostart', !!enable),
   hideOverlay: () => ipcRenderer.invoke('desk:overlay-hide'),
+  // 이 노트북의 Spotify 앱 (무료 계정도 OK)
+  spotifyNow: () => ipcRenderer.invoke('desk:spotify-now'),
+  spotifyControl: (action) => ipcRenderer.invoke('desk:spotify-control', action),
+  // 내 폴더
+  folders: () => ipcRenderer.invoke('desk:folders'),
+  openFolder: (p) => ipcRenderer.invoke('desk:open-folder', p),
+  pickFolder: () => ipcRenderer.invoke('desk:pick-folder'),
 });

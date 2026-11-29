@@ -363,7 +363,7 @@ function toggle() {
 const step = (d) => P.now ? playAt(P.list, (P.i + d + P.list.length) % P.list.length, P.from) : playAt(songList(), 0, 'song');
 function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false }); redraw(); showNowBar(); desktopChanged(); }
 P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); };
-P.audio.onended = () => step(1);
+P.audio.onended = () => (P.from === 'queue' ? queueStep(1) : step(1));
 P.audio.ontimeupdate = updateProgress;
 function updateProgress() {
   const n = typeof currentNow === 'function' && R ? currentNow() : null;
@@ -433,6 +433,21 @@ function onDeskClick(e) {
   if (act) {
     e.stopPropagation();
     const a = act.dataset.act;
+    if (a === 'pl-play') return playQueueAt(Number(act.dataset.i));
+    if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
+    if (a === 'pl-edit') return editPlaylist();
+    if (a === 'add-now') return addToPlaylist(currentNow());
+    if (a === 'folder') return openFolderAt(Number(act.dataset.i));
+    if (a === 'folder-add') return addFolder();
+    if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
+    // Spotify 앱에서 나오는 곡: 노트북 앱이면 Spotify를 직접 조작 (프리미엄 필요 없음)
+    if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
+      if (EXT.source === 'spotify-app') {
+        window.fandomDesktop.spotifyControl(a).then(() => setTimeout(pollNow, 600));
+        return;
+      }
+      if (EXT.source === 'lastfm') return toast(window.fandomDesktop ? 'Spotify 앱을 켜 두면 여기서 바로 조작할 수 있어요' : '바탕화면에서 Spotify를 조작하려면 노트북 앱을 써 주세요');
+    }
     if (YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
       if (a === 'toggle') ytToggle(); else if (a === 'prev') YTP.player?.seekTo(0, true); else toast('다음 곡은 유튜브 창에서 골라 주세요');
       return;
@@ -459,6 +474,7 @@ function onDeskClick(e) {
   const w = e.target.closest('[data-w]');
   if (!w) return;
   if (w.dataset.w === 'song' || w.dataset.w === 'album') return openSongChooser();
+  if (w.dataset.w === 'folders') return editFolders();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
   if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
   editWidget(w.dataset.w);
@@ -619,21 +635,35 @@ $('#wall-help-btn').onclick = () => showWallHelp();
 // ═════════════ 음악 앱에서 '지금 재생 중'인 곡 따라가기 ═════════════
 // Spotify(또는 Last.fm)를 연결해 두면, 어떤 기기에서 노래를 틀든 5초 안에 바탕화면에 떠요
 let EXT = null, extTimer = null;
+let coverCache = {};
+async function desktopSpotifyNow() {
+  const t = await window.fandomDesktop.spotifyNow();
+  if (!t?.title) return null;
+  // 커버가 없으면(Windows) 곡 이름으로 찾기
+  const key = `${t.title}|${t.artist}`;
+  if (!t.cover) t.cover = coverCache[key] ??= ((await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`).catch(() => ({}))).cover || null);
+  return { ...t, id: key, source: 'spotify-app', canControl: true, at: Date.now() };
+}
 async function pollNow() {
-  if (!me?.integrations?.spotify && !me?.integrations?.lastfm) { EXT = null; return null; }
+  const local = !!window.fandomDesktop?.spotifyNow;
+  if (!local && !me?.integrations?.spotify && !me?.integrations?.lastfm) { EXT = null; return null; }
   try {
-    const { now } = await api('/api/now');
+    let now = local ? await desktopSpotifyNow() : null;
+    if (!now && (me?.integrations?.spotify || me?.integrations?.lastfm)) now = (await api('/api/now')).now;
+    // Spotify에서 멈추면 곡 정보는 남기고 '멈춤'으로
+    if (!now && EXT?.source === 'spotify-app' && local) now = null;
     const trackChanged = (now?.id || null) !== (EXT?.id || null);
     const stateChanged = !!now?.playing !== !!EXT?.playing;
     EXT = now;
     if (trackChanged || stateChanged) { redraw(); if (trackChanged) desktopChanged(); }
+    if (trackChanged && now?.playing) logPlay(now); // 들은 횟수 → 많이 들은 아티스트
   } catch {}
   return EXT;
 }
 function startNowPolling() {
   clearInterval(extTimer);
   // 노트북 앱에서는 창이 숨겨져 있어도 계속 확인 (바탕화면 자동 업데이트)
-  extTimer = setInterval(() => { if (document.visibilityState === 'visible' || DESKTOP) pollNow(); }, 5000);
+  extTimer = setInterval(() => { if (document.visibilityState === 'visible' || DESKTOP) pollNow(); }, window.fandomDesktop?.spotifyNow ? 3000 : 5000);
   pollNow();
 }
 setInterval(updateProgress, 1000);
@@ -675,7 +705,7 @@ function renderScreen(dev, opts = {}) {
   // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로
   const theme = (now?.cover && artTheme(now.cover)) || currentTheme();
   const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
-  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null }), theme: theme || { wall: base[0], dark: base[2] } };
+  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: { list: folderList(), available: FOLDERS_OK() } }), theme: theme || { wall: base[0], dark: base[2] } };
 }
 
 // ───────────── 유튜브 재생 (유튜브·유튜브 뮤직 링크는 전곡 재생) ─────────────
@@ -706,6 +736,7 @@ async function ytPlay(track) {
           const wasPlaying = YTP.playing;
           YTP.playing = e.data === window.YT.PlayerState.PLAYING;
           if (wasPlaying !== YTP.playing) { redraw(); updateMediaSessionYT(); }
+          if (e.data === window.YT.PlayerState.ENDED && queueIndexNow() >= 0) queueStep(1);
         },
         onError: () => toast('이 영상은 다른 곳에서 재생할 수 없게 막혀 있어요. 유튜브에서 열어 주세요'),
       },
@@ -740,12 +771,11 @@ function startTrack(t) {
 }
 
 // 링크·공유 글로 곡 찾기
-async function resolveAndPick(text, { quiet = false } = {}) {
+async function resolveAndPick(text, { quiet = false, mode = 'song' } = {}) {
   try {
     const t = await api(`/api/music/resolve?text=${encodeURIComponent(text)}`);
     closeSheet();
-    setSongFromTrack(t);
-    startTrack(t);
+    picked(t, mode);
     return t;
   } catch (e) { if (!quiet) toast(e.message); return null; }
 }
@@ -768,6 +798,108 @@ function openFancam() {
   openSheet(`▶ ${v.title || '올해의 직캠'}`, box);
 }
 
+// ═════════════ 나의 플레이리스트 (큰 음악 위젯) ═════════════
+// 노래를 담아 두고 위젯에서 바로 재생. 유튜브 링크는 전곡, 나머지는 30초 미리듣기.
+// 재생할 때마다 횟수를 세고, '많이 들은 아티스트'에도 반영돼요.
+const Q = { list: null, i: -1 };
+const playlist = () => (S.playlist ||= []);
+const sameTrack = (a, b) => a && b && a.title === b.title && (a.artist || '') === (b.artist || '');
+function addToPlaylist(t) {
+  if (!t?.title) return;
+  const pl = playlist();
+  if (pl.some((x) => sameTrack(x, t))) return toast(`'${t.title}'은(는) 이미 플레이리스트에 있어요`);
+  pl.push({ title: t.title, artist: t.artist || t.sub || '', cover: t.cover || null, youtube: t.youtube || null, preview: t.preview || null, link: t.link || null, plays: 0 });
+  saveSettings(); redraw();
+  toast(`플레이리스트에 '${t.title}'을(를) 담았어요 ＋`);
+}
+function playQueueAt(i) {
+  const pl = playlist();
+  if (!pl.length) return openSongChooser('', { mode: 'add' });
+  Q.list = pl; Q.i = (i + pl.length) % pl.length;
+  const t = pl[Q.i];
+  t.plays = (t.plays || 0) + 1;
+  saveSettings();
+  logPlay(t);
+  if (t.youtube) ytPlay(t);
+  else playAt([{ ...t }], 0, 'queue');
+}
+function queueStep(d) { if (Q.list) playQueueAt(Q.i + d); }
+function queueIndexNow() {
+  const n = currentNow();
+  return Q.list && n && Q.list[Q.i] && n.title === Q.list[Q.i].title ? Q.i : -1;
+}
+
+// 들은 기록 남기기 → '많이 들은 아티스트'·기록 수 업데이트
+let statTimer;
+async function logPlay(t) {
+  if (!t?.title) return;
+  const fd = new FormData();
+  fd.set('kind', 'music'); fd.set('title', t.title);
+  if (t.artist) fd.set('artist', t.artist);
+  fd.set('occurred_at', new Date().toISOString());
+  try { await api('/api/activities', { method: 'POST', body: fd }); } catch { return; }
+  clearTimeout(statTimer);
+  statTimer = setTimeout(async () => {
+    try { const fresh = await api(`/api/recap?year=${recapYear}`); R = { ...fresh, settings: S }; redraw(); } catch {}
+  }, 1500);
+}
+
+function editPlaylist() {
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  const draw = () => {
+    const pl = playlist();
+    box.innerHTML = `<div class="song-list">${pl.length ? pl.map((t, i) => `<div class="pl-edit-row"><span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
+        <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.plays ? ` · ${t.plays}번 재생` : ''}${t.youtube ? ' · 유튜브 전곡' : ''}</small></span>
+        <button data-up="${i}" aria-label="위로" ${i ? '' : 'disabled'}>▲</button><button data-del="${i}" aria-label="빼기">✕</button></div>`).join('') : '<p class="hint">아직 담은 노래가 없어요</p>'}</div>
+      <button class="btn" data-add>＋ 노래 추가</button>`;
+    $$('[data-up]', box).forEach((b) => b.onclick = () => { const i = Number(b.dataset.up); pl.splice(i - 1, 0, pl.splice(i, 1)[0]); saveSettings(); redraw(); draw(); });
+    $$('[data-del]', box).forEach((b) => b.onclick = () => { pl.splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
+    $('[data-add]', box).onclick = () => { closeSheet(); setTimeout(() => openSongChooser('', { mode: 'add' }), 250); };
+  };
+  draw();
+  openSheet('🎵 나의 플레이리스트', box);
+}
+
+// ═════════════ 내 폴더 (노트북 앱에서 누르면 폴더가 열려요) ═════════════
+let DESK_FOLDERS = [];
+const FOLDERS_OK = () => !!window.fandomDesktop?.openFolder;
+const folderList = () => (S.folders?.length ? S.folders : DESK_FOLDERS);
+async function loadDeskFolders() { if (FOLDERS_OK()) { try { DESK_FOLDERS = await window.fandomDesktop.folders(); } catch {} } }
+async function openFolderAt(i) {
+  if (!FOLDERS_OK()) return toast('노트북 앱에서 누르면 폴더가 열려요 (설정 → 노트북 앱)');
+  const f = folderList()[i];
+  const r = await window.fandomDesktop.openFolder(f.path);
+  if (!r?.ok) return toast(r?.error || '폴더를 열지 못했어요');
+  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY) window.fandomDesktop.hideOverlay(); // 폴더가 보이게 바탕화면 꾸미기 창은 닫기
+}
+async function addFolder() {
+  if (!FOLDERS_OK()) return toast('노트북 앱에서 폴더를 추가할 수 있어요');
+  const f = await window.fandomDesktop.pickFolder();
+  if (!f) return;
+  S.folders = [...folderList().filter((x) => x.path !== f.path), f];
+  saveSettings(); redraw();
+  toast(`'${f.name}' 폴더를 추가했어요`);
+}
+function editFolders() {
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  const draw = () => {
+    const list = folderList();
+    box.innerHTML = FOLDERS_OK() ? `<div class="song-list">${list.map((f, i) => `<div class="pl-edit-row"><span class="sl-cover" style="display:grid;place-items:center;font-size:22px;background:none">📁</span>
+        <span class="sl-body"><b>${esc(f.name)}</b><small>${esc(f.path)}</small></span><button data-open="${i}">열기</button><button data-del="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>
+      <button class="btn" data-add>＋ 폴더 추가</button><button class="btn ghost" data-reset>기본 폴더로 되돌리기</button>`
+      : `<p class="hint" style="margin:0">폴더 열기는 <b>노트북 앱</b>에서 쓸 수 있어요. 웹사이트는 보안 때문에 내 컴퓨터 폴더를 열 수 없어요.</p>
+         <a class="btn" href="${esc((/Windows/.test(UA) ? window.FANDOM_CONFIG.desktopDownload?.windows : window.FANDOM_CONFIG.desktopDownload?.mac) || '#')}">노트북 앱 받기</a>`;
+    $$('[data-open]', box).forEach((b) => b.onclick = () => openFolderAt(Number(b.dataset.open)));
+    $$('[data-del]', box).forEach((b) => b.onclick = () => { S.folders = folderList().filter((_, i) => i !== Number(b.dataset.del)); saveSettings(); redraw(); draw(); });
+    $('[data-add]', box)?.addEventListener('click', async () => { await addFolder(); draw(); });
+    $('[data-reset]', box)?.addEventListener('click', () => { delete S.folders; saveSettings(); redraw(); draw(); });
+  };
+  draw();
+  openSheet('📁 내 폴더', box);
+}
+
 // ───────────── '올해의 노래' 고르기 (+ 버튼) ─────────────
 function setSongFromTrack(t, { toMusic = true } = {}) {
   S.w.song = { title: t.title, sub: t.artist, cover: t.cover || null, preview: t.preview || null, link: t.link || null, youtube: t.youtube || null, photo: 0 };
@@ -779,7 +911,13 @@ function setSongFromTrack(t, { toMusic = true } = {}) {
 const songRow = (t, i) => `<button data-i="${i}"><span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
   <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.n ? ` · ${t.n}번 들음` : t.album ? ` · ${esc(t.album)}` : ''}</small></span><span class="sl-pick">선택</span></button>`;
 
-function openSongChooser(query = '') {
+// 고른 곡: '올해의 노래'로 하고 바로 재생, 또는 플레이리스트에 담기
+function picked(t, mode) {
+  if (mode === 'add') return addToPlaylist(t);
+  setSongFromTrack(t);
+  startTrack(t);
+}
+function openSongChooser(query = '', { mode = 'song' } = {}) {
   const box = document.createElement('div');
   box.style.cssText = 'display:grid;gap:14px';
   const connected = me.integrations.spotify || me.integrations.lastfm;
@@ -790,18 +928,22 @@ function openSongChooser(query = '') {
       <p class="hint" style="margin:2px 0 0">사이트에서 노래를 고르고 <b>공유 → 링크 복사</b> 후 돌아와 아래에 붙여 넣으세요. (안드로이드는 <b>공유 → 덕질로그</b>를 누르면 바로 돼요)</p>
       <div class="copy-row"><input data-link placeholder="링크 붙여넣기 (유튜브, 멜론, Spotify…)" inputmode="url"><button class="btn small" data-paste>📋 붙여넣기</button></div>
     </div>
-    <button class="btn spotify" data-app>🎧 음악 앱에서 고르기 (Spotify 연결)</button>
-    <p class="hint" style="margin:-6px 0 0">${connected ? '음악 앱에서 노래를 틀고 이 화면으로 돌아오면, 그 노래로 자동으로 바뀌어요.' : '음악 앱(Spotify 등)을 한 번 연결하면, 앱에서 노래를 틀고 돌아오기만 해도 자동으로 바뀌어요.'}</p>
+    <button class="btn spotify" data-app>🎧 Spotify에서 틀고 돌아오기</button>
+    <p class="hint" style="margin:-6px 0 0">${window.fandomDesktop ? 'Spotify 앱에서 노래를 틀면 바로 알아채요.' : connected ? 'Spotify에서 노래를 틀고 돌아오면 그 노래로 바뀌어요 (Last.fm 연결).' : '설정에서 Last.fm을 연결하면, Spotify에서 노래를 틀고 돌아오기만 해도 바뀌어요.'}</p>
     ${EXT ? `<div class="field"><span>지금 재생 중</span><div class="song-list" data-list="now">${songRow(EXT, 0)}</div></div>` : ''}
     <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
     <div class="song-list" data-list="search"></div>
     ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
     <button class="btn ghost" data-edit>글자·사진 직접 바꾸기</button>`;
   let results = [];
-  const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => { const t = list[b.dataset.i]; setSongFromTrack(t); closeSheet(); if (name !== 'now') startTrack(t); });
+  const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => {
+    const t = list[b.dataset.i]; closeSheet();
+    if (mode === 'add') return addToPlaylist(t);
+    setSongFromTrack(t); if (name !== 'now') startTrack(t);
+  });
   bind('now', [EXT]); bind('recent', recent);
   const search = async () => {
-    const q = $('input', box).value.trim();
+    const q = $('input[type=search]', box).value.trim();
     if (!q) return;
     $('[data-list=search]', box).innerHTML = '<p class="hint">찾는 중…</p>';
     try { results = await api(`/api/music/search?q=${encodeURIComponent(q)}`); } catch { results = []; }
@@ -810,29 +952,30 @@ function openSongChooser(query = '') {
   };
   $('[data-search]', box).onclick = search;
   const linkIn = $('[data-link]', box);
-  linkIn.onchange = () => linkIn.value.trim() && resolveAndPick(linkIn.value.trim());
-  linkIn.onkeydown = (e) => { if (e.key === 'Enter' && linkIn.value.trim()) resolveAndPick(linkIn.value.trim()); };
+  linkIn.onchange = () => linkIn.value.trim() && resolveAndPick(linkIn.value.trim(), { mode });
+  linkIn.onkeydown = (e) => { if (e.key === 'Enter' && linkIn.value.trim()) resolveAndPick(linkIn.value.trim(), { mode }); };
   $('[data-paste]', box).onclick = async () => {
     try {
       const txt = await navigator.clipboard.readText();
       if (!txt.trim()) return toast('복사한 링크가 없어요');
       linkIn.value = txt.trim();
-      resolveAndPick(txt.trim());
+      resolveAndPick(txt.trim(), { mode });
     } catch { linkIn.focus(); toast('입력칸을 길게 눌러 붙여넣기 해 주세요'); }
   };
   $$('[data-site]', box).forEach((b) => b.onclick = () => {
     sessionStorage.setItem('pick-link', String(Date.now()));
     window.open(MUSIC_SITES[b.dataset.site][1], '_blank');
   });
-  $('input', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
+  $('input[type=search]', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 250); };
   $('[data-app]', box).onclick = () => {
-    if (!connected) { closeSheet(); return go('settings'); }
+    if (!connected && !window.fandomDesktop) { closeSheet(); return go('settings'); }
+    sessionStorage.setItem('pick-mode', mode);
     sessionStorage.setItem('pick-song', String(Date.now()));
     toast('음악 앱에서 노래를 틀고 돌아오세요');
-    window.open(me.integrations.spotify ? 'https://open.spotify.com/' : 'about:blank', '_blank');
+    window.open('https://open.spotify.com/', '_blank');
   };
-  openSheet('🎵 올해의 노래 고르기', box);
+  openSheet(mode === 'add' ? '＋ 플레이리스트에 노래 담기' : '🎵 올해의 노래 고르기', box);
   if (query) search();
 }
 // 음악 앱에 다녀오면: 그 사이 튼 노래로 바꾸기
@@ -856,7 +999,7 @@ async function backFromMusicApp() {
   if (t && Date.now() - t < 15 * 60e3 && now) {
     sessionStorage.removeItem('pick-song');
     closeSheet();
-    setSongFromTrack(now);
+    picked(now, sessionStorage.getItem('pick-mode') || 'song');
   }
 }
 document.addEventListener('visibilitychange', backFromMusicApp);
@@ -1255,6 +1398,7 @@ const deskBridge = window.fandomDesktop ? {
 };
 async function checkDesktop() {
   try { DESKTOP = (await deskBridge.status()) || null; } catch { DESKTOP = null; }
+  await loadDeskFolders();
   $('#desk-panel').classList.toggle('hidden', !DESKTOP);
 }
 const autoWallOn = () => DESKTOP && localStorage.getItem('desk-setup') && localStorage.getItem('auto-wall') !== 'off';

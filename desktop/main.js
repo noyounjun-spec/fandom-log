@@ -2,7 +2,7 @@
 // 화면은 웹사이트(GitHub Pages)에서 불러와요 → GitHub에서 화면을 고치면 앱도 자동으로 최신이 돼요.
 // 바탕화면 바꾸기·자동 실행 같은 컴퓨터 기능만 앱 안에 들어 있어요.
 // 인터넷이 없으면 앱 안에 들어 있는 화면으로 열려요.
-const { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, screen, globalShortcut, dialog } = require('electron');
 const path = require('path');
 const { startServer, applyWallpaperPng, WALL_DIR } = require('../server.js');
 
@@ -11,6 +11,68 @@ const PORT = 47816;
 const LOCAL = `http://127.0.0.1:${PORT}/`; // 인터넷이 없을 때 쓰는 앱 안의 화면
 const ICON = path.join(__dirname, '..', 'public', 'icons', 'icon-512.png');
 const OURS = (url) => url.startsWith(REMOTE) || url.startsWith(LOCAL);
+
+
+// ───────────── Spotify 앱 (이 노트북에 깔린 Spotify, 무료 계정도 OK) ─────────────
+// 지금 나오는 곡 읽기 + 재생/멈춤/다음/이전. Spotify Premium·개발자 설정 필요 없음.
+const { execFile } = require('child_process');
+const runCmd = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 6000, windowsHide: true }, (err, out) => res(err ? '' : String(out).trim())));
+let lastSpotify = null;
+
+async function spotifyNow() {
+  if (process.platform === 'darwin') {
+    const out = await runCmd('osascript', ['-e', `if application "Spotify" is running then
+  tell application "Spotify"
+    if player state is stopped then return ""
+    set t to current track
+    return (name of t) & "\t" & (artist of t) & "\t" & (album of t) & "\t" & (artwork url of t) & "\t" & (player state as string) & "\t" & (player position as string) & "\t" & (duration of t as string)
+  end tell
+end if
+return ""`]);
+    if (!out) return null;
+    const [title, artist, album, cover, state, pos, dur] = out.split('\t');
+    return { title, artist, album, cover: cover || null, playing: state === 'playing', progress: Number(String(pos).replace(',', '.')) * 1000, duration: Number(dur) };
+  }
+  if (process.platform === 'win32') {
+    // Windows의 Spotify 창 제목: 재생 중이면 "가수 - 곡 제목", 멈추면 "Spotify Free" 같은 글자
+    const title = await runCmd('powershell.exe', ['-NoProfile', '-Command',
+      "(Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle"]);
+    if (!title) return null; // Spotify가 꺼져 있음
+    const i = title.indexOf(' - ');
+    if (i > 0 && !/^Spotify( Free| Premium)?$/i.test(title)) {
+      lastSpotify = { artist: title.slice(0, i), title: title.slice(i + 3), cover: null, playing: true };
+      return lastSpotify;
+    }
+    return lastSpotify ? { ...lastSpotify, playing: false } : null; // 멈춤: 마지막 곡을 '멈춤'으로
+  }
+  // Linux: playerctl이 있으면 사용
+  const out = await runCmd('playerctl', ['-p', 'spotify', 'metadata', '--format', '{{title}}\t{{artist}}\t{{mpris:artUrl}}\t{{status}}\t{{position}}\t{{mpris:length}}']);
+  if (!out) return null;
+  const [title, artist, cover, status, pos, len] = out.split('\t');
+  return { title, artist, cover: cover || null, playing: status === 'Playing', progress: Number(pos) / 1000, duration: Number(len) / 1000 };
+}
+
+async function spotifyControl(action) {
+  if (process.platform === 'darwin') {
+    const cmd = { toggle: 'playpause', next: 'next track', prev: 'previous track' }[action];
+    await runCmd('osascript', ['-e', `if application "Spotify" is running then tell application "Spotify" to ${cmd}`]);
+  } else if (process.platform === 'win32') {
+    // 키보드의 미디어 키(재생/멈춤·다음·이전)를 누른 것처럼
+    const key = { toggle: 179, next: 176, prev: 177 }[action];
+    await runCmd('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`]);
+  } else {
+    await runCmd('playerctl', ['-p', 'spotify', { toggle: 'play-pause', next: 'next', prev: 'previous' }[action]]);
+  }
+  return { ok: true };
+}
+
+// ───────────── 내 폴더 ─────────────
+const fs = require('fs');
+const FOLDER_NAMES = [['desktop', '바탕화면'], ['downloads', '다운로드'], ['documents', '문서'], ['pictures', '사진'], ['music', '음악'], ['videos', '동영상']];
+function defaultFolders() {
+  return FOLDER_NAMES.map(([k, name]) => { try { return { name, path: app.getPath(k) }; } catch { return null; } })
+    .filter((f) => f && fs.existsSync(f.path));
+}
 
 let win = null, overlay = null, tray = null, quitting = false, usingLocal = false;
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
@@ -29,6 +91,22 @@ ipcMain.handle('desk:wallpaper', async (e, bytes) => {
   return applyWallpaperPng(bytes);
 });
 ipcMain.handle('desk:overlay-hide', (e) => { if (fromUs(e)) overlay?.hide(); });
+ipcMain.handle('desk:spotify-now', (e) => (fromUs(e) ? spotifyNow() : null));
+ipcMain.handle('desk:spotify-control', (e, action) => (fromUs(e) && ['toggle', 'next', 'prev'].includes(action) ? spotifyControl(action) : { ok: false }));
+ipcMain.handle('desk:folders', (e) => (fromUs(e) ? defaultFolders() : []));
+ipcMain.handle('desk:open-folder', async (e, p) => {
+  if (!fromUs(e) || typeof p !== 'string') return { ok: false };
+  try { if (!fs.statSync(p).isDirectory()) return { ok: false, error: '폴더가 아니에요' }; } catch { return { ok: false, error: '폴더를 찾을 수 없어요 (옮기거나 지웠나요?)' }; }
+  const err = await shell.openPath(p); // 파일 탐색기 / Finder로 열기
+  return err ? { ok: false, error: err } : { ok: true };
+});
+ipcMain.handle('desk:pick-folder', async (e) => {
+  if (!fromUs(e)) return null;
+  const owner = BrowserWindow.fromWebContents(e.sender);
+  const r = await dialog.showOpenDialog(owner, { title: '바탕화면에 둘 폴더 고르기', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return { name: path.basename(r.filePaths[0]) || r.filePaths[0], path: r.filePaths[0] };
+});
 ipcMain.handle('desk:autostart', (e, enable) => {
   if (!fromUs(e)) return { ok: false };
   app.setLoginItemSettings({ openAtLogin: !!enable, openAsHidden: true, args: ['--hidden'] });
