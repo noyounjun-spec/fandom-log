@@ -208,7 +208,7 @@
   // ═══════ '지금 재생 중' 화면 (잠금화면처럼: 큰 앨범 커버 + 재생 카드, 배경은 커버를 흐리게) ═══════
   // now: { title, artist, cover, playing, source, progress, duration, canControl }
   const fmt = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${two(s % 60)}`; };
-  const SOURCE = { spotify: 'Spotify에서 재생 중', lastfm: 'Last.fm · 지금 듣는 중', preview: '30초 미리듣기', pick: '올해의 노래' };
+  const SOURCE = { spotify: 'Spotify에서 재생 중', lastfm: 'Last.fm · 지금 듣는 중', preview: '30초 미리듣기', pick: '올해의 노래', youtube: 'YouTube에서 재생 중' };
   function renderNowPlaying(D, S, device, { theme, now, live, noChrome } = {}) {
     const el = document.createElement('div');
     el.className = `desk ${device} np-mode ${live ? 'live' : ''}`;
