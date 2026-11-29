@@ -216,7 +216,7 @@ function saveSettings() {
   saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 200);
   if (toWall()) {
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => window.fandomDesktop.sendAction('wallpaper', { fn: 'applySettings', args: [JSON.parse(JSON.stringify(S))] }), 60);
+    pushTimer = setTimeout(() => window.fandomDesktop.sendAction(soundTarget(), { fn: 'applySettings', args: [JSON.parse(JSON.stringify(S))] }), 60);
   }
 }
 // 다른 창(꾸미기 창)에서 바꾼 꾸미기를 바로 그리기
@@ -349,6 +349,8 @@ function albumList() {
   return (W.album.tracks || []).map((t) => ({ ...t, artist: t.artist || W.album.sub, cover }));
 }
 async function playAt(list, i, from) {
+  const tgt = soundTarget();
+  if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'playAt', args: [JSON.parse(JSON.stringify(list)), i, from] });
   if (YTP.track) ytStop();
   pbClaim(); pauseOtherApp();
   if (!list.length) return toast('재생할 노래가 없어요. 음악 앱을 연결해 보세요');
@@ -478,15 +480,23 @@ async function seekBy(sec) {
 }
 function handleAct(a, i) {
   // 살아있는 바탕화면이 켜져 있으면, 꾸미기 창에서 누른 재생은 바탕화면에서 틀기
+  // 많이 들은 순: 순서(번호)가 아니라 곡 자체를 넘겨서 창마다 목록이 조금 달라도 같은 곡이 나오게
+  if (a === 'top-play') {
+    const t = (R.playlist || []).filter((x) => x.n)[Number(i)];
+    if (!t) return;
+    const tr = { title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link, youtube: t.youtube || null };
+    if (toWall()) return void window.fandomDesktop.sendAction(soundTarget(), { fn: 'playTopTrack', args: [tr] });
+    return playTopTrack(tr);
+  }
   if (toWall() && PLAY_ACTS.includes(a) && a !== 'add-now') {
-    window.fandomDesktop.sendAction('wallpaper', { fn: 'handleAct', args: [a, i] });
+    window.fandomDesktop.sendAction(soundTarget(), { fn: 'handleAct', args: [a, i] });
     return;
   }
   // 다른 창·탭에서 나오는 곡 → 그 창에게 조작 부탁
   if (!localNow() && remoteNow() && ['toggle', 'prev', 'next', 'seek-back', 'seek-fwd'].includes(a)) return pbSend({ t: 'ctl', a, i });
   if (a === 'next' && UPNEXT.length) return playUpNext();
   if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
-  if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; if (!t) return; pauseOtherApp(); toast(`♪ '${t.title}' 트는 중…`); if (t.youtube) return startTrack(t); if (YTP.track) ytStop(); return playAt(topList(), Number(i), 'top'); }
+
   if (a === 'fav-member') return openFavMember(Number(i));
   if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
   if (a === 'fav-edit') return openFavCircles();
@@ -1074,6 +1084,8 @@ function loadYouTube() {
   }));
 }
 async function ytPlay(track) {
+  const tgt = soundTarget();
+  if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'ytPlay', args: [JSON.parse(JSON.stringify(track))] });
   pbClaim(); pauseOtherApp();
   if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); }
   YTP.track = track;
@@ -1127,9 +1139,24 @@ const PB = (() => { try { return new BroadcastChannel('fandom-player'); } catch 
 const WID = Math.random().toString(36).slice(2);
 let REMOTE_NOW = null;
 const localNow = () => YTP.track || P.now;
-const toWall = () => !!window.fandomDesktop && typeof IS_WALLPAPER !== 'undefined' && !IS_WALLPAPER && LIVE_WALL();
+// 노트북 앱: 소리는 딱 한 창에서만 — 살아있는 바탕화면 창 (꺼져 있으면 메인 창). 꾸미기 창은 절대 소리를 내지 않아요.
+function soundTarget() {
+  if (!window.fandomDesktop || IS_WALLPAPER) return null;
+  const live = LIVE_WALL() || (IS_OVERLAY && !DESKTOP); // 꾸미기 창은 살아있는 바탕화면용
+  if (IS_OVERLAY) return live ? 'wallpaper' : 'main';
+  return live ? 'wallpaper' : null;
+}
+const toWall = () => !!soundTarget();
+function pbClaimed() { if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); redraw(); } if (YTP.track) ytStop(); }
 function pbSend(m) { try { PB?.postMessage({ ...m, from: WID }); } catch {} }
-function pbClaim() { REMOTE_NOW = null; pbSend({ t: 'claim' }); }
+function pbClaim() {
+  REMOTE_NOW = null; pbSend({ t: 'claim' });
+  // 창마다 주소가 달라도(인터넷 없을 때 등) 확실히: 앱을 통해 다른 창 소리 끄기
+  if (window.fandomDesktop?.sendAction) {
+    if (!IS_WALLPAPER && LIVE_WALL()) window.fandomDesktop.sendAction('wallpaper', { fn: 'pbClaimed', args: [] });
+    if (IS_WALLPAPER || IS_OVERLAY) window.fandomDesktop.sendAction('main', { fn: 'pbClaimed', args: [] });
+  }
+}
 function remoteNow() {
   const r = REMOTE_NOW;
   if (!r || localNow() || Date.now() - r.at > 4000) return null;
@@ -1159,6 +1186,16 @@ if (PB) PB.onmessage = ({ data: m }) => {
 setInterval(pbState, 1000);
 let remoteWasOn = false;
 setInterval(() => { const on = !!remoteNow(); if (remoteWasOn && !on) redraw(); remoteWasOn = on; }, 2000); // 틀던 창이 닫히면
+
+function playTopTrack(t) {
+  toast(`♪ '${t.title}' 트는 중…`);
+  if (t.youtube) return startTrack(t);
+  if (YTP.track) ytStop();
+  const list = topList();
+  let k = list.findIndex((x) => x.title === t.title);
+  if (k < 0) { list.unshift(t); k = 0; }
+  return playAt(list, k, 'top');
+}
 
 // ───────────── 다음 곡으로 담기 ─────────────
 const UPNEXT = [];
@@ -1345,7 +1382,7 @@ function picked(t, mode) {
   if (mode === 'add') return addToPlaylist(t);
   if (mode === 'song') setSongFromTrack(t);
   if (toWall()) { // 살아있는 바탕화면이 켜져 있으면 소리는 바탕화면 창 한 곳에서만
-    window.fandomDesktop.sendAction('wallpaper', { fn: mode === 'next' ? 'queueNext' : 'startTrack', args: [t] });
+    window.fandomDesktop.sendAction(soundTarget(), { fn: mode === 'next' ? 'queueNext' : 'startTrack', args: [JSON.parse(JSON.stringify(t))] });
     if (IS_OVERLAY) { closeSheet(); window.fandomDesktop.hideOverlay(); }
     return;
   }
@@ -2056,7 +2093,7 @@ const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!
 const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
 // 다른 창에서 넘어온 일 처리
 window.fandomDesktop?.onAction?.(({ fn, args }) => {
-  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings, startTrack, queueNext }[fn];
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings, startTrack, queueNext, playAt, ytPlay, pbClaimed, playTopTrack }[fn];
   if (f) f(...(args || []));
 });
 if (IS_WALLPAPER) {
