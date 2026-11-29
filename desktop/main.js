@@ -114,6 +114,9 @@ const wallWin = process.platform === 'win32' ? require('./wallpaper-win.js') : n
 const FAKE_WALL = !!process.env.FANDOM_FAKE_WALL; // 개발용: Windows가 아닌 곳에서 화면 흐름만 시험
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
 
+// 바탕화면 자리(아이콘 뒤)에 있어도 '가려졌다'고 그리기를 멈추지 않게 (Windows)
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => openOverlay());
 
@@ -122,7 +125,7 @@ const fromUs = (e) => OURS(e.senderFrame?.url || '');
 ipcMain.handle('desk:status', (e) => fromUs(e) && ({
   ok: true, os: process.platform, app: true, version: app.getVersion(),
   autostart: app.getLoginItemSettings().openAtLogin, folder: WALL_DIR,
-  liveSupported: !!wallWin || FAKE_WALL, wallpaper: !!wall, liveWallpaper: !!prefs.liveWallpaper, hideIcons: !!prefs.hideIcons,
+  liveSupported: !!wallWin || FAKE_WALL, wallpaper: !!wall, liveError, logPath: LOG(), liveWallpaper: !!prefs.liveWallpaper, hideIcons: !!prefs.hideIcons,
 }));
 ipcMain.handle('desk:wallpaper', async (e, bytes) => {
   if (!fromUs(e)) return { ok: false, error: '허용되지 않은 화면이에요' };
@@ -240,10 +243,32 @@ function openOverlay() {
 }
 
 // ───────────── 살아있는 바탕화면 (Windows): 덕질로그 창을 바탕화면 그림 자리에 넣고, 클릭을 전달 ─────────────
+// 문제 생기면 원인을 볼 수 있게 기록 (설정 화면에서 열 수 있어요)
+const LOG = () => path.join(app.getPath('userData'), 'live-wallpaper.log');
+function wlog(msg) { try { fs.appendFileSync(LOG(), `[${new Date().toISOString()}] ${msg}\n`); } catch {} }
+let liveError = null;
+
+// 바탕화면에서 누른 위치를 덕질로그 바탕화면 창에 '진짜 클릭'으로 전달 (Electron 공식 입력 기능)
+let wallScale = 1;
+function forwardEvent(line) {
+  if (!wall) return;
+  const [t, xs, ys, ds] = line.split(' ');
+  const x = Math.round(Number(xs) / wallScale), y = Math.round(Number(ys) / wallScale);
+  const wc = wall.webContents;
+  if (t === 'M') wc.sendInputEvent({ type: 'mouseMove', x, y });
+  else if (t === 'D') { wc.sendInputEvent({ type: 'mouseMove', x, y }); wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }); }
+  else if (t === 'U') wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+  else if (t === 'W') { const d = Number(ds) || 0; wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: d, wheelTicksX: 0, wheelTicksY: d / 120, canScroll: true }); }
+}
+if (wallWin) { wallWin.onEvent(forwardEvent); wallWin.onLog(wlog); }
+if (FAKE_WALL) global.__forwardWallEvent = forwardEvent; // 개발용 시험
+
 async function startLiveWallpaper() {
   if (wall) return { ok: true };
   if (!wallWin && !FAKE_WALL) return { ok: false, error: '이 기능은 Windows에서 돼요. Mac은 바탕화면 꾸미기(단축키)를 써 주세요' };
   const d = screen.getPrimaryDisplay();
+  wallScale = d.scaleFactor || 1;
+  liveError = null;
   wall = new BrowserWindow({
     ...d.bounds, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, focusable: false, show: false, backgroundColor: '#1d1d1f', title: '덕질로그 살아있는 바탕화면', icon: ICON,
@@ -265,12 +290,16 @@ async function startLiveWallpaper() {
     const all = screen.getAllDisplays().map((x) => screen.dipToScreenRect(null, x.bounds));
     const left = Math.min(...all.map((r) => r.x)), top = Math.min(...all.map((r) => r.y));
     const pr = screen.dipToScreenRect(null, d.bounds);
+    wlog(`attach hwnd=${id} rect=${pr.x - left},${pr.y - top},${pr.width}x${pr.height} scale=${wallScale}`);
     const r = await wallWin.attach(id.toString(), { x: pr.x - left, y: pr.y - top, width: pr.width, height: pr.height });
+    wlog(`attach result: ${r}`);
     if (r !== 'OK') throw new Error(r);
     if (prefs.hideIcons) await wallWin.icons(false);
     return { ok: true };
   } catch (err) {
     console.error('살아있는 바탕화면 실패:', err.message);
+    wlog(`실패: ${err.message}`);
+    liveError = err.message;
     wall?.destroy(); wall = null;
     return { ok: false, error: `바탕화면에 넣지 못했어요 (${err.message})` };
   }

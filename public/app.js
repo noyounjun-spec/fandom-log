@@ -1509,6 +1509,9 @@ async function renderDeskPanel() {
   $('#live-rows').classList.toggle('hidden', !DESKTOP.liveSupported);
   $('#live-wall').checked = !!DESKTOP.liveWallpaper;
   $('#hide-icons').checked = !!DESKTOP.hideIcons;
+  $('#live-state').innerHTML = DESKTOP.liveWallpaper
+    ? (DESKTOP.wallpaper ? '✅ 바탕화면에 연결됨 — 바탕화면을 눌러 보세요' : `⚠️ 바탕화면에 연결하지 못했어요${DESKTOP.liveError ? ` (${esc(DESKTOP.liveError)})` : ''}`) : '';
+  $('#live-log').classList.toggle('hidden', !DESKTOP.logPath);
   $('#desk-folder').textContent = DESKTOP.folder;
 }
 $('#auto-wall').onchange = (e) => {
@@ -1521,6 +1524,7 @@ $('#autostart').onchange = async (e) => {
 };
 $('#live-wall').onchange = (e) => setLiveWallpaper(e.target.checked);
 $('#hide-icons').onchange = async (e) => { await window.fandomDesktop.setHideIcons(e.target.checked); toast(e.target.checked ? '바탕화면 아이콘을 숨겼어요 (내 바탕화면 위젯에 있어요)' : '바탕화면 아이콘을 다시 보여요'); };
+$('#live-log').onclick = () => window.fandomDesktop.openPath(DESKTOP.logPath).then((r) => !r?.ok && toast('아직 기록이 없어요'));
 $('#desk-apply').onclick = () => applyDesktopNow().catch(() => {});
 
 // ═════════════ 내 바탕화면 (노트북 바탕화면의 폴더·파일) + 자비스 스타일 폴더 스캔 ═════════════
@@ -1533,7 +1537,7 @@ async function loadDeskItems() {
     DESK_ITEMS = r.entries; DESK_TOTAL = r.total;
   } catch { return; }
   // 위젯에 보이는 것들의 진짜 아이콘 (Windows 바로가기·앱 아이콘 등)
-  const need = deskItems().slice(0, 12).filter((x) => !ICONS.has(x.path));
+  const need = deskItems().slice(0, 12).filter((x) => !x.dir && !ICONS.has(x.path));
   await Promise.all(need.map(async (x) => ICONS.set(x.path, await window.fandomDesktop.fileIcon(x.path).catch(() => null))));
   redraw();
 }
@@ -1543,7 +1547,7 @@ function deskItems() {
   return [...pinned, ...DESK_ITEMS.filter((x) => !pinned.some((p) => p.path === x.path))];
 }
 function deskWidgetData() {
-  return { items: deskItems().map((x) => ({ ...x, icon: ICONS.get(x.path) || null })), total: DESK_TOTAL + (S.folders?.length || 0), available: FOLDERS_OK() };
+  return { items: deskItems().map((x) => ({ ...x, icon: (!x.dir && ICONS.get(x.path)) || null })), total: DESK_TOTAL + (S.folders?.length || 0), available: FOLDERS_OK() };
 }
 async function openDeskItem(i) {
   const x = deskItems()[i];
@@ -1573,7 +1577,7 @@ async function openHud(dir, { push = true } = {}) {
     <div class="hud-btns">${HUD.stack.length > 1 ? '<button class="hud-btn" data-back>← 뒤로</button>' : ''}
       ${r.path !== ':desktop' ? '<button class="hud-btn" data-explorer>탐색기에서 열기</button>' : ''}<button class="hud-btn close" data-close>✕ 닫기</button></div>
     <div class="hud-grid">${r.entries.length ? r.entries.map((x, i) => `<div class="hud-item" data-i="${i}" style="animation-delay:${Math.min(i, 40) * 18}ms" title="${esc(x.name)}">
-        ${ICONS.get(x.path) ? `<img src="${esc(ICONS.get(x.path))}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`}<b>${esc(x.name)}</b><small>${x.dir ? '폴더' : fmtSize(x.size || 0)}</small></div>`).join('')
+        ${!x.dir && ICONS.get(x.path) ? `<img src="${esc(ICONS.get(x.path))}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`}<b>${esc(x.name)}</b><small>${x.dir ? '폴더' : fmtSize(x.size || 0)}</small></div>`).join('')
       : '<div class="hud-empty">비어 있는 폴더예요</div>'}</div></div>`;
   hud.classList.add('open');
   $$('.hud-item', hud).forEach((el) => el.onclick = async () => {
@@ -1588,7 +1592,7 @@ async function openHud(dir, { push = true } = {}) {
   $$('[data-crumb]', hud).forEach((el) => el.onclick = () => { HUD.stack = HUD.stack.slice(0, Number(el.dataset.crumb) + 1); openHud(HUD.stack[HUD.stack.length - 1].path, { push: false }); });
   hud.onclick = (e) => { if (e.target === hud) closeHud(); };
   // 아이콘은 나중에 채우기
-  const need = r.entries.slice(0, 80).filter((x) => !ICONS.has(x.path));
+  const need = r.entries.slice(0, 80).filter((x) => !x.dir && !ICONS.has(x.path));
   if (need.length) Promise.all(need.map(async (x) => ICONS.set(x.path, await window.fandomDesktop.fileIcon(x.path).catch(() => null)))).then(() => {
     if (hud.classList.contains('open') && HUD.stack[HUD.stack.length - 1]?.path === r.path) {
       $$('.hud-item', hud).forEach((el) => { const x = r.entries[el.dataset.i]; const ic = ICONS.get(x?.path); if (ic && !$('img', el)) { $('i', el)?.remove(); el.insertAdjacentHTML('afterbegin', `<img src="${ic}" alt="">`); el.style.animation = 'none'; el.style.opacity = 1; } });

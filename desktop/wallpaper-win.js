@@ -26,6 +26,8 @@ while ($true) {
 `;
 
 let ps = null, ready = null, buf = '';
+let onEvent = () => {}; // 바탕화면 마우스 이벤트 받는 곳
+let onLog = () => {};
 const waiting = [];
 
 function start() {
@@ -41,10 +43,12 @@ function start() {
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
-        if (line === 'READY') { clearTimeout(timer); resolve(); } else if (line) waiting.shift()?.(line);
+        if (line === 'READY') { clearTimeout(timer); resolve(); }
+        else if (line.startsWith('EV ')) onEvent(line.slice(3));
+        else if (line) waiting.shift()?.(line);
       }
     });
-    ps.stderr.on('data', (d) => console.error('[wallpaper-win]', d.toString().trim()));
+    ps.stderr.on('data', (d) => onLog('[helper] ' + d.toString().trim()));
     ps.on('exit', () => { ps = null; ready = null; while (waiting.length) waiting.shift()('ERR exited'); });
     ps.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
@@ -62,4 +66,6 @@ module.exports = {
   detach: () => (ps ? send('detach') : Promise.resolve('OK')),
   icons: (show) => send(`icons ${show ? 'show' : 'hide'}`),
   stop: () => { try { ps?.stdin.end(); } catch {} },
+  onEvent: (cb) => { onEvent = cb; },
+  onLog: (cb) => { onLog = cb; },
 };

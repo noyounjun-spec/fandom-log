@@ -112,6 +112,11 @@ public static class FandomWall
         // 아이콘 층·바탕화면을 누른 것만 전달 (덕질로그 창에 직접 들어간 클릭은 그대로 둠)
         return c == "SysListView32" || c == "SHELLDLL_DefView" || c == "WorkerW" || c == "Progman";
     }
+    // 바탕화면에서 일어난 마우스 움직임을 앱에 알려 줌 (앱이 공식 입력 기능으로 덕질로그 창에 전달)
+    // 한 줄씩: "EV M x y" 움직임 · "EV D x y" 누름 · "EV U x y" 뗌 · "EV W x y 휠값"  (x, y는 덕질로그 창 안의 실제 픽셀)
+    static readonly object outLock = new object();
+    static uint lastMove;
+    static void Emit(string line) { lock (outLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
     static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
     {
         if (code >= 0 && target != IntPtr.Zero)
@@ -122,15 +127,11 @@ public static class FandomWall
             {
                 POINT p = s.pt;
                 ScreenToClient(target, ref p);
-                IntPtr pos = new IntPtr((p.Y << 16) | (p.X & 0xFFFF));
-                if (msg == 0x0200) PostMessage(target, 0x0200, new IntPtr(leftDown ? 1 : 0), pos);           // 움직임
-                else if (msg == 0x0201) { leftDown = true; PostMessage(target, 0x0201, new IntPtr(1), pos); }  // 왼쪽 누름
-                else if (msg == 0x0202) { leftDown = false; PostMessage(target, 0x0202, IntPtr.Zero, pos); }   // 왼쪽 뗌
-                else if (msg == 0x020A)                                                                         // 휠
-                {
-                    IntPtr screen = new IntPtr((s.pt.Y << 16) | (s.pt.X & 0xFFFF));
-                    PostMessage(target, 0x020A, new IntPtr((int)(s.mouseData & 0xFFFF0000)), screen);
-                }
+                string xy = p.X + " " + p.Y;
+                if (msg == 0x0200) { if (s.time - lastMove >= 30 || leftDown) { lastMove = s.time; Emit("EV M " + xy); } }
+                else if (msg == 0x0201) { leftDown = true; Emit("EV D " + xy); }
+                else if (msg == 0x0202) { leftDown = false; Emit("EV U " + xy); }
+                else if (msg == 0x020A) Emit("EV W " + xy + " " + ((short)(s.mouseData >> 16)));
             }
         }
         return CallNextHookEx(hook, code, w, l);
