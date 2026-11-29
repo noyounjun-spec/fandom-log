@@ -74,7 +74,44 @@ function defaultFolders() {
     .filter((f) => f && fs.existsSync(f.path));
 }
 
-let win = null, overlay = null, tray = null, quitting = false, usingLocal = false;
+// 여러 창이 동시에 물어봐도 Spotify 확인은 2초에 한 번만
+let spCache = { at: 0, p: null };
+const spotifyNowCached = () => (Date.now() - spCache.at < 2000 ? spCache.p : (spCache = { at: Date.now(), p: spotifyNow() }).p);
+
+// 바탕화면(아이콘이 있는 폴더) 목록 — Windows는 '공용 바탕화면'(모든 사용자용 아이콘)도 함께
+function desktopDirs() {
+  const dirs = [app.getPath('desktop')];
+  if (process.platform === 'win32' && process.env.PUBLIC) dirs.push(path.join(process.env.PUBLIC, 'Desktop'));
+  return dirs.filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+}
+function listDir(dir) {
+  const isDesk = dir === ':desktop';
+  const dirs = isDesk ? desktopDirs() : [dir];
+  const entries = [];
+  for (const d of dirs) {
+    let names = [];
+    try { names = fs.readdirSync(d); } catch { continue; }
+    for (const n of names) {
+      if (n.startsWith('.') || /^(desktop\.ini|thumbs\.db|\$recycle\.bin)$/i.test(n)) continue;
+      const p = path.join(d, n);
+      let st;
+      try { st = fs.statSync(p); } catch { continue; }
+      entries.push({ name: n.replace(/\.(lnk|url|app)$/i, ''), path: p, dir: st.isDirectory() && !/\.app$/i.test(n), ext: path.extname(n).slice(1).toLowerCase(), size: st.size, mtime: st.mtimeMs });
+    }
+  }
+  entries.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, 'ko'));
+  return { path: dir, name: isDesk ? '바탕화면' : (path.basename(dir) || dir), parent: isDesk ? null : path.dirname(dir), total: entries.length, entries: entries.slice(0, 400) };
+}
+
+// 설정 (살아있는 바탕화면 켜기, 아이콘 숨기기)
+const PREFS = () => path.join(app.getPath('userData'), 'prefs.json');
+let prefs = {};
+const loadPrefs = () => { try { prefs = JSON.parse(fs.readFileSync(PREFS(), 'utf8')); } catch { prefs = {}; } };
+const savePrefs = () => { try { fs.writeFileSync(PREFS(), JSON.stringify(prefs)); } catch {} };
+
+let win = null, overlay = null, wall = null, tray = null, quitting = false, usingLocal = false;
+const wallWin = process.platform === 'win32' ? require('./wallpaper-win.js') : null;
+const FAKE_WALL = !!process.env.FANDOM_FAKE_WALL; // 개발용: Windows가 아닌 곳에서 화면 흐름만 시험
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -85,13 +122,46 @@ const fromUs = (e) => OURS(e.senderFrame?.url || '');
 ipcMain.handle('desk:status', (e) => fromUs(e) && ({
   ok: true, os: process.platform, app: true, version: app.getVersion(),
   autostart: app.getLoginItemSettings().openAtLogin, folder: WALL_DIR,
+  liveSupported: !!wallWin || FAKE_WALL, wallpaper: !!wall, liveWallpaper: !!prefs.liveWallpaper, hideIcons: !!prefs.hideIcons,
 }));
 ipcMain.handle('desk:wallpaper', async (e, bytes) => {
   if (!fromUs(e)) return { ok: false, error: '허용되지 않은 화면이에요' };
   return applyWallpaperPng(bytes);
 });
 ipcMain.handle('desk:overlay-hide', (e) => { if (fromUs(e)) overlay?.hide(); });
-ipcMain.handle('desk:spotify-now', (e) => (fromUs(e) ? spotifyNow() : null));
+ipcMain.handle('desk:spotify-now', (e) => (fromUs(e) ? spotifyNowCached() : null));
+ipcMain.handle('desk:list-dir', (e, dir) => (fromUs(e) && typeof dir === 'string' ? listDir(dir) : null));
+ipcMain.handle('desk:file-icon', async (e, p) => {
+  if (!fromUs(e) || typeof p !== 'string') return null;
+  try { return (await app.getFileIcon(p, { size: 'large' })).toDataURL(); } catch { return null; }
+});
+ipcMain.handle('desk:open-path', async (e, p) => {
+  if (!fromUs(e) || typeof p !== 'string' || !fs.existsSync(p)) return { ok: false, error: '찾을 수 없어요 (옮기거나 지웠나요?)' };
+  const err = await shell.openPath(p); // 폴더는 탐색기/Finder, 파일은 기본 앱으로
+  return err ? { ok: false, error: err } : { ok: true };
+});
+// 창끼리 일 넘기기 (바탕화면 창은 글자를 칠 수 없어서, 입력이 필요한 일은 '꾸미기' 창에서)
+function sendTo(target, payload) {
+  if (target === 'overlay') {
+    const fresh = !overlay;
+    openOverlay();
+    const go = () => overlay.webContents.send('fandom-action', payload);
+    if (fresh) overlay.webContents.once('did-finish-load', () => setTimeout(go, 1200)); else go();
+  } else if (target === 'wallpaper' && wall) wall.webContents.send('fandom-action', payload);
+  else if (target === 'main' && win) win.webContents.send('fandom-action', payload);
+}
+ipcMain.handle('desk:send', (e, target, payload) => { if (fromUs(e)) sendTo(target, payload); });
+ipcMain.handle('desk:live-wallpaper', async (e, on) => {
+  if (!fromUs(e)) return { ok: false };
+  prefs.liveWallpaper = !!on; savePrefs();
+  return on ? startLiveWallpaper() : stopLiveWallpaper();
+});
+ipcMain.handle('desk:hide-icons', async (e, hide) => {
+  if (!fromUs(e)) return { ok: false };
+  prefs.hideIcons = !!hide; savePrefs();
+  if (wallWin) await wallWin.icons(!hide);
+  return { ok: true, hideIcons: !!hide };
+});
 ipcMain.handle('desk:spotify-control', (e, action) => (fromUs(e) && ['toggle', 'next', 'prev'].includes(action) ? spotifyControl(action) : { ok: false }));
 ipcMain.handle('desk:folders', (e) => (fromUs(e) ? defaultFolders() : []));
 ipcMain.handle('desk:open-folder', async (e, p) => {
@@ -138,6 +208,7 @@ function create() {
   });
   // 닫기 = 숨기기 (완전히 끄려면 아이콘 메뉴의 '종료')
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  win.on('blur', () => setTimeout(() => sendTo('wallpaper', { fn: 'loadRecap', args: [] }), 700));
 }
 // ───────────── 바탕화면에서 꾸미기: 바탕화면과 똑같은 화면을 전체 화면으로 띄워서 바로 누를 수 있게 ─────────────
 function guard(w) {
@@ -165,6 +236,57 @@ function openOverlay() {
   guard(overlay);
   overlay.once('ready-to-show', () => { overlay.show(); overlay.focus(); });
   overlay.on('close', (e) => { if (!quitting) { e.preventDefault(); overlay.hide(); } });
+  overlay.on('hide', () => setTimeout(() => sendTo('wallpaper', { fn: 'loadRecap', args: [] }), 700));
+}
+
+// ───────────── 살아있는 바탕화면 (Windows): 덕질로그 창을 바탕화면 그림 자리에 넣고, 클릭을 전달 ─────────────
+async function startLiveWallpaper() {
+  if (wall) return { ok: true };
+  if (!wallWin && !FAKE_WALL) return { ok: false, error: '이 기능은 Windows에서 돼요. Mac은 바탕화면 꾸미기(단축키)를 써 주세요' };
+  const d = screen.getPrimaryDisplay();
+  wall = new BrowserWindow({
+    ...d.bounds, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, focusable: false, show: false, backgroundColor: '#1d1d1f', title: '덕질로그 살아있는 바탕화면', icon: ICON,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
+  });
+  wall.loadURL(`${base()}?wallpaper=1#live`);
+  wall.webContents.on('did-fail-load', (e, code, desc, url, isMainFrame) => {
+    if (isMainFrame && url.startsWith(REMOTE)) wall.loadURL(`${LOCAL}?wallpaper=1#live`);
+  });
+  guard(wall);
+  wall.on('closed', () => { wall = null; });
+  await new Promise((r) => wall.once('ready-to-show', r));
+  wall.showInactive();
+  if (!wallWin) return { ok: true }; // 개발용
+  try {
+    const hwnd = wall.getNativeWindowHandle();
+    const id = hwnd.length >= 8 ? hwnd.readBigUInt64LE(0) : BigInt(hwnd.readUInt32LE(0));
+    // 화면 위치를 실제 픽셀로 (바탕화면 층은 모든 모니터를 합친 좌표라서 맨 왼쪽·위를 기준으로)
+    const all = screen.getAllDisplays().map((x) => screen.dipToScreenRect(null, x.bounds));
+    const left = Math.min(...all.map((r) => r.x)), top = Math.min(...all.map((r) => r.y));
+    const pr = screen.dipToScreenRect(null, d.bounds);
+    const r = await wallWin.attach(id.toString(), { x: pr.x - left, y: pr.y - top, width: pr.width, height: pr.height });
+    if (r !== 'OK') throw new Error(r);
+    if (prefs.hideIcons) await wallWin.icons(false);
+    return { ok: true };
+  } catch (err) {
+    console.error('살아있는 바탕화면 실패:', err.message);
+    wall?.destroy(); wall = null;
+    return { ok: false, error: `바탕화면에 넣지 못했어요 (${err.message})` };
+  }
+}
+async function stopLiveWallpaper() {
+  if (wallWin) { try { await wallWin.detach(); await wallWin.icons(true); } catch {} }
+  wall?.destroy(); wall = null;
+  refreshStaticWallpaper();
+  return { ok: true };
+}
+// 살아있는 바탕화면을 끄면 마지막으로 만든 바탕화면 그림으로 다시 칠하기
+function refreshStaticWallpaper() {
+  try {
+    const last = fs.readdirSync(WALL_DIR).filter((f) => /\.png$/.test(f)).sort().pop();
+    if (last) require('../server.js').setWallpaper(path.join(WALL_DIR, last)).catch(() => {});
+  } catch {}
 }
 
 function show() {
@@ -175,6 +297,7 @@ function show() {
 const base = () => (usingLocal ? LOCAL : REMOTE);
 
 app.whenReady().then(async () => {
+  loadPrefs();
   try { await startServer({ port: PORT }); } catch (e) { if (e.code !== 'EADDRINUSE') console.error(e); }
   const img = nativeImage.createFromPath(ICON).resize({ width: process.platform === 'darwin' ? 18 : 16 });
   tray = new Tray(img);
@@ -182,7 +305,7 @@ app.whenReady().then(async () => {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '덕질로그 열기', click: show },
     { label: '바탕화면에서 꾸미기', accelerator: SHORTCUT, click: openOverlay },
-    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); } },
+    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); } },
     { type: 'separator' },
     { label: '종료', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -191,9 +314,18 @@ app.whenReady().then(async () => {
   create();
   // 컴퓨터를 켤 때 자동 실행된 경우엔 창 없이 조용히
   if (process.argv.includes('--hidden') || app.getLoginItemSettings().wasOpenedAsHidden) win.hide();
+  if (prefs.liveWallpaper) startLiveWallpaper();
 });
 
 app.on('activate', show); // Mac: 독 아이콘 클릭
 app.on('before-quit', () => { quitting = true; });
+// 끌 때는 아이콘을 다시 보이게 하고 바탕화면을 원래대로
+let cleaned = false;
+app.on('will-quit', (e) => {
+  if (cleaned || !wall || !wallWin) return;
+  e.preventDefault();
+  cleaned = true;
+  stopLiveWallpaper().finally(() => { wallWin.stop(); app.quit(); });
+});
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => {}); // 창을 닫아도 계속 실행

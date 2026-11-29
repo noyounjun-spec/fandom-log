@@ -14,4 +14,13 @@ contextBridge.exposeInMainWorld('fandomDesktop', {
   folders: () => ipcRenderer.invoke('desk:folders'),
   openFolder: (p) => ipcRenderer.invoke('desk:open-folder', p),
   pickFolder: () => ipcRenderer.invoke('desk:pick-folder'),
+  listDir: (dir) => ipcRenderer.invoke('desk:list-dir', dir),
+  fileIcon: (p) => ipcRenderer.invoke('desk:file-icon', p),
+  openPath: (p) => ipcRenderer.invoke('desk:open-path', p),
+  // 살아있는 바탕화면 (Windows)
+  setLiveWallpaper: (on) => ipcRenderer.invoke('desk:live-wallpaper', !!on),
+  setHideIcons: (hide) => ipcRenderer.invoke('desk:hide-icons', !!hide),
+  // 창끼리 일 넘기기
+  sendAction: (target, payload) => ipcRenderer.invoke('desk:send', target, payload),
+  onAction: (cb) => ipcRenderer.on('fandom-action', (_e, payload) => cb(payload)),
 });
