@@ -19,12 +19,13 @@ function Init-Media {
   $global:asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
   [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
   [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
-  $global:mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+  $global:mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]) 5000
   $global:mediaReady = $true
 }
-function Await($op, $type) {
+function Await($op, $type, $ms = 1500) {
   $t = $global:asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op))
-  $t.Wait(-1) | Out-Null
+  if (-not $t.Wait($ms)) { throw "timeout" }
   $t.Result
 }
 # 재생 중인 곡 고르기: 재생 중인 것 우선, 그중 Spotify 우선. 덕질로그 자신은 빼기
@@ -41,26 +42,31 @@ function Pick-Session {
 }
 $global:thumbKey = ''
 $global:thumb = $null
+$global:thumbTries = 0
+function Read-Thumb($p) {
+  $st = Await ($p.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType]) 1200
+  $size = [uint32]$st.Size
+  if ($size -le 0) { return $null }
+  $reader = [Windows.Storage.Streams.DataReader]::new($st.GetInputStreamAt(0))
+  Await ($reader.LoadAsync($size)) ([uint32]) 1200 | Out-Null
+  $bytes = New-Object byte[] $size
+  $reader.ReadBytes($bytes)
+  $type = if ($st.ContentType) { $st.ContentType } else { 'image/jpeg' }
+  return 'data:' + $type + ';base64,' + [Convert]::ToBase64String($bytes)
+}
 function Media-Json {
   Init-Media
   $s = Pick-Session
   if (-not $s) { return 'null' }
-  $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+  $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) 1500
   if (-not $p.Title) { return 'null' }
   # 앨범 커버는 곡이 바뀔 때만 새로 읽기
   $key = $p.Title + '|' + $p.Artist
-  if ($key -ne $global:thumbKey) {
-    $global:thumbKey = $key
-    $global:thumb = $null
-    try {
-      if ($p.Thumbnail) {
-        $st = Await ($p.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-        $ns = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st)
-        $ms = New-Object System.IO.MemoryStream
-        $ns.CopyTo($ms)
-        if ($ms.Length -gt 0) { $global:thumb = 'data:image/png;base64,' + [Convert]::ToBase64String($ms.ToArray()) }
-      }
-    } catch { }
+  if ($key -ne $global:thumbKey) { $global:thumbKey = $key; $global:thumb = $null; $global:thumbTries = 0 }
+  # 곡이 막 바뀌면 커버가 늦게 준비될 때가 있어서, 없으면 다음 확인 때 다시
+  if (-not $global:thumb -and $global:thumbTries -lt 5 -and $p.Thumbnail) {
+    $global:thumbTries++
+    try { $global:thumb = Read-Thumb $p } catch { [Console]::Out.WriteLine('LOG thumb ' + $global:thumbTries + ': ' + $_.Exception.Message) }
   }
   $i = $s.GetPlaybackInfo()
   $t = $s.GetTimelineProperties()
@@ -90,25 +96,29 @@ function Media-Ctl($a, $sec) {
     }
     default { return 'NO unknown' }
   }
-  if (Await $op ([bool])) { return 'OK' } else { return 'NO refused' }
+  if (Await $op ([bool]) 1500) { return 'OK' } else { return 'NO refused' }
 }
 
 [Console]::Out.WriteLine('READY'); [Console]::Out.Flush()
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null) { break }
+  $id = ''
+  if ($line -match '^(\d+) (.*)$') { $id = $matches[1] + ' '; $line = $matches[2] }
   $p = $line.Split(' ')
+  $out = 'ERR unknown'
   try {
     switch ($p[0]) {
-      'bottom' { if ($wallOk) { [Console]::Out.WriteLine([FandomWall]::SendToBottom([long]$p[1])) } else { [Console]::Out.WriteLine('ERR wall helper unavailable') } }
-      'icons' { if ($wallOk) { [Console]::Out.WriteLine([string][FandomWall]::ShowIcons($p[1] -eq 'show')) } else { [Console]::Out.WriteLine('False') } }
-      'attach' { if ($wallOk) { $r = [FandomWall]::Attach([long]$p[1], [int]$p[2], [int]$p[3], [int]$p[4], [int]$p[5]); [Console]::Out.WriteLine($r) } else { [Console]::Out.WriteLine('ERR wall helper unavailable') } }
-      'detach' { if ($wallOk) { [FandomWall]::StopForwarding(); [FandomWall]::Detach() }; [Console]::Out.WriteLine('OK') }
-      'media' { [Console]::Out.WriteLine((Media-Json)) }
-      'mctl' { [Console]::Out.WriteLine((Media-Ctl $p[1] $p[2])) }
-      default { [Console]::Out.WriteLine('ERR unknown') }
+      'bottom' { if ($wallOk) { $out = [FandomWall]::SendToBottom([long]$p[1]) } else { $out = 'ERR wall helper unavailable' } }
+      'icons' { if ($wallOk) { $out = [string][FandomWall]::ShowIcons($p[1] -eq 'show') } else { $out = 'False' } }
+      'attach' { if ($wallOk) { $out = [FandomWall]::Attach([long]$p[1], [int]$p[2], [int]$p[3], [int]$p[4], [int]$p[5]) } else { $out = 'ERR wall helper unavailable' } }
+      'detach' { if ($wallOk) { [FandomWall]::StopForwarding(); [FandomWall]::Detach() }; $out = 'OK' }
+      'media' { $out = Media-Json }
+      'mctl' { $out = Media-Ctl $p[1] $p[2] }
+      default { $out = 'ERR unknown' }
     }
-  } catch { [Console]::Out.WriteLine('ERR ' + ($_.Exception.Message -replace '[\r\n]+', ' ')) }
+  } catch { $out = 'ERR ' + ($_.Exception.Message -replace '[\r\n]+', ' ') }
+  [Console]::Out.WriteLine($id + $out)
   [Console]::Out.Flush()
 }
 if ($wallOk) { [FandomWall]::StopForwarding(); [FandomWall]::Detach(); [FandomWall]::ShowIcons($true) | Out-Null }

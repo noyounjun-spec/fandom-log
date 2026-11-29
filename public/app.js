@@ -450,7 +450,7 @@ async function seekBy(sec) {
     if (EXT.progress != null) { EXT.progress = Math.max(0, (currentNow()?.progress || 0) + sec * 1000); EXT.at = Date.now(); updateProgress(); }
     const r = await window.fandomDesktop.spotifyControl('seek', sec);
     if (r && r.ok === false) toast(r.error || '이 앱은 10초 이동을 지원하지 않아요');
-    setTimeout(pollNow, 600);
+    setTimeout(pollNow, 300);
     return;
   }
   if (EXT) return toast('이 곡은 여기서 이동할 수 없어요 (노트북 앱에서 Spotify를 켜 주세요)');
@@ -479,7 +479,7 @@ function handleAct(a, i) {
   if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
     if (DESKTOP_SOURCES.includes(EXT.source)) {
       if (a === 'toggle') { EXT.playing = !EXT.playing; redraw(); } // 누르자마자 모양 바꾸기
-      window.fandomDesktop.spotifyControl(a).then((r) => { if (r && r.ok === false) toast(r.error || '조작하지 못했어요'); setTimeout(pollNow, 500); });
+      window.fandomDesktop.spotifyControl(a).then((r) => { if (r && r.ok === false) toast(r.error || '조작하지 못했어요'); setTimeout(pollNow, 300); setTimeout(pollNow, 1200); });
       return;
     }
     if (EXT.source === 'lastfm') return toast(window.fandomDesktop ? 'Spotify 앱을 켜 두면 여기서 바로 조작할 수 있어요' : '바탕화면에서 Spotify를 조작하려면 노트북 앱을 써 주세요');
@@ -794,7 +794,15 @@ async function desktopSpotifyNow() {
   if (!t?.title) return null;
   // 커버가 없으면(Windows) 곡 이름으로 찾기
   const key = `${t.title}|${t.artist}`;
-  if (!t.cover) t.cover = coverCache[key] ??= ((await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`).catch(() => ({}))).cover || null);
+  // 앨범 커버가 안 오면 곡 이름으로 찾기 (기다리지 않고 뒤에서 찾고, 찾으면 바로 반영)
+  if (!t.cover) {
+    if (coverCache[key] === undefined) {
+      coverCache[key] = null;
+      api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`)
+        .then((m) => { if (m?.cover) { coverCache[key] = m.cover; if (EXT?.id === key) { EXT.cover = m.cover; redraw(); desktopChanged(); } } }).catch(() => {});
+    }
+    t.cover = coverCache[key];
+  }
   return { ...t, id: key, source: t.source || 'spotify-app', canControl: true, at: Date.now() };
 }
 async function pollNow() {
@@ -806,9 +814,10 @@ async function pollNow() {
     // Spotify에서 멈추면 곡 정보는 남기고 '멈춤'으로
     if (!now && EXT?.source === 'spotify-app' && local) now = null;
     const trackChanged = (now?.id || null) !== (EXT?.id || null);
+    const coverChanged = !trackChanged && (now?.cover || null) !== (EXT?.cover || null); // 커버가 조금 늦게 도착
     const stateChanged = !!now?.playing !== !!EXT?.playing;
     EXT = now;
-    if (trackChanged || stateChanged) { redraw(); if (trackChanged) desktopChanged(); }
+    if (trackChanged || stateChanged || coverChanged) { redraw(); if (trackChanged || coverChanged) desktopChanged(); }
     if (trackChanged && now?.playing) logPlay(now); // 들은 횟수 → 많이 들은 아티스트
   } catch {}
   return EXT;
@@ -819,7 +828,7 @@ function startNowPolling() {
   extTimer = setInterval(() => {
     if (LIVE_WALL() && !IS_WALLPAPER) return; // 바탕화면 창이 대신 확인
     if (document.visibilityState === 'visible' || DESKTOP) pollNow();
-  }, window.fandomDesktop?.spotifyNow ? 3000 : 5000);
+  }, window.fandomDesktop?.spotifyNow ? 1000 : 5000);
   pollNow();
 }
 setInterval(updateProgress, 1000);
@@ -843,6 +852,13 @@ function nowForScreen() {
   const W = Recap.merged(R, S);
   return { title: W.song.title, artist: W.song.sub, cover: W.song.cover || (W.song.photo ? Recap.imgUrl({ photo: W.song.photo }) : null), playing: false, source: 'pick', canControl: true };
 }
+// 커버를 끝내 못 찾은 곡: 곡 이름으로 정해지는 색 (곡마다 다르고, 같은 곡은 항상 같은 색)
+function songColorTheme(title = '') {
+  let h = 0;
+  for (const ch of title) h = (h * 31 + ch.codePointAt(0)) % 360;
+  const a = `hsl(${h} 55% 62%)`, b = `hsl(${(h + 40) % 360} 50% 38%)`, c = `hsl(${(h + 330) % 360} 60% 80%)`;
+  return { wall: `radial-gradient(circle at 18% 15%, ${c} 0%, transparent 50%), radial-gradient(circle at 85% 90%, ${b} 0%, transparent 60%), linear-gradient(155deg, ${a} 0%, ${b} 100%)`, pen: a, dark: true };
+}
 function artTheme(cover) {
   const url = cover && Recap.imgUrl({ cover });
   if (!url) return null;
@@ -858,8 +874,8 @@ function renderScreen(dev, opts = {}) {
     return { el: Recap.renderNowPlaying(R, S, dev, { ...opts, theme, now }), theme, music: true };
   }
   const now = currentNow();
-  // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로
-  const theme = (now?.cover && artTheme(now.cover)) || currentTheme();
+  // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로 (커버가 없으면 곡마다 다른 색)
+  const theme = (now?.cover && artTheme(now.cover)) || (now?.title && !now.cover && songColorTheme(now.title)) || currentTheme();
   const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
   return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: deskWidgetData() }), theme: theme || { wall: base[0], dark: base[2] } };
 }
@@ -1577,7 +1593,8 @@ function desktopChanged() {
   if (!autoWallOn() || Date.now() - lastApply < 2500) return;
   if (LIVE_WALL() && !IS_WALLPAPER) return; // 바탕화면 창이 알아서
   clearTimeout(deskTimer);
-  deskTimer = setTimeout(() => applyDesktopNow({ quiet: true }).catch(() => {}), 1500);
+  // 살아있는 바탕화면이 켜져 있으면 그림 바탕화면은 천천히 (노래를 빨리 넘겨도 버벅이지 않게)
+  deskTimer = setTimeout(() => applyDesktopNow({ quiet: true }).catch(() => {}), LIVE_WALL() ? 20000 : 1500);
 }
 
 async function applyDesktopNow({ quiet = false } = {}) {
@@ -1765,7 +1782,7 @@ function closeHud() { $('#hud').classList.remove('open'); HUD.stack = []; }
 // 지금 바탕화면 배경 (노래가 나오면 그 곡 커버를 흐리게, 아니면 고른 배경)
 function wallTheme() {
   const now = currentNow();
-  const t = (now?.cover && artTheme(now.cover)) || currentTheme();
+  const t = (now?.cover && artTheme(now.cover)) || (now?.title && !now.cover && songColorTheme(now.title)) || currentTheme();
   if (t) return t;
   const b = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
   return { wall: b[0], dark: !!b[2] };

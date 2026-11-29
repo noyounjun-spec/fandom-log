@@ -9,7 +9,8 @@ const path = require('path');
 let ps = null, ready = null, buf = '';
 let onEvent = () => {}; // 바탕화면 마우스 이벤트 받는 곳
 let onLog = () => {};
-const waiting = [];
+const waiting = new Map(); // 번호표 → 답을 기다리는 곳
+let nextId = 1;
 
 function start() {
   if (ready) return ready;
@@ -28,19 +29,28 @@ function start() {
         if (line === 'READY') { clearTimeout(timer); resolve(); }
         else if (line.startsWith('EV ')) onEvent(line.slice(3));
         else if (line.startsWith('LOG ')) onLog(line.slice(4));
-        else if (line) waiting.shift()?.(line);
+        else {
+          const m = line.match(/^(\d+) ([\s\S]*)$/);
+          if (m && waiting.has(m[1])) { const res = waiting.get(m[1]); waiting.delete(m[1]); res(m[2]); }
+        }
       }
     });
     ps.stderr.on('data', (d) => onLog('[helper] ' + d.toString().trim()));
-    ps.on('exit', () => { ps = null; ready = null; while (waiting.length) waiting.shift()('ERR exited'); });
+    ps.on('exit', () => { ps = null; ready = null; for (const res of waiting.values()) res('ERR exited'); waiting.clear(); });
     ps.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
   return ready;
 }
 
-async function send(cmd) {
+// 번호표를 붙여 보내고, 4초 안에 답이 없으면 포기 (도우미가 다른 일로 바빠도 화면이 멈추지 않게)
+async function send(cmd, timeout = 4000) {
   await start();
-  return new Promise((res) => { waiting.push(res); ps.stdin.write(cmd + '\n'); });
+  const id = String(nextId++);
+  return new Promise((res) => {
+    const t = setTimeout(() => { if (waiting.delete(id)) res('ERR timeout'); }, timeout);
+    waiting.set(id, (v) => { clearTimeout(t); res(v); });
+    ps.stdin.write(`${id} ${cmd}\n`);
+  });
 }
 
 module.exports = {

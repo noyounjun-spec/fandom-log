@@ -104,9 +104,9 @@ function defaultFolders() {
     .filter((f) => f && fs.existsSync(f.path));
 }
 
-// 여러 창이 동시에 물어봐도 Spotify 확인은 2초에 한 번만
+// 여러 창이 동시에 물어봐도 확인은 0.7초에 한 번만 (확인 중이면 그 결과를 같이 씀)
 let spCache = { at: 0, p: null };
-const spotifyNowCached = () => (Date.now() - spCache.at < 2000 ? spCache.p : (spCache = { at: Date.now(), p: spotifyNow() }).p);
+const spotifyNowCached = () => (Date.now() - spCache.at < 700 ? spCache.p : (spCache = { at: Date.now(), p: spotifyNow() }).p);
 
 // 바탕화면(아이콘이 있는 폴더) 목록 — Windows는 '공용 바탕화면'(모든 사용자용 아이콘)도 함께
 function desktopDirs() {
