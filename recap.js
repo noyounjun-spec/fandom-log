@@ -23,15 +23,16 @@
   };
 
   // 위젯 배치 (CSS grid-area: 줄시작 / 칸시작 / 줄끝 / 칸끝)
-  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/5/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/5', off: '5/5/6/6', folders: '5/6/6/8', memo: '3/8/6/9' };
+  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/5', folders: '4/5/6/8', memo: '3/8/5/9', off: '5/8/6/9' };
   const LAYOUT = {
     mac: WIDE, win: WIDE,
-    tab: { ...WIDE, folders: undefined, goods: '5/6/6/8' }, // 갤럭시 탭은 폴더 대신 굿즈
+    tab: { ...WIDE, folders: undefined, goods: '4/5/6/8' }, // 갤럭시 탭은 폴더 대신 굿즈
     ipad: { profile: '1/1/2/3', fav: '1/3/3/5', album: '2/1/4/3', off: '3/3/4/4', memo: '3/4/4/5', photo: '4/1/6/3', video: '4/3/6/5' },
     iphone: { profile: '1/1/2/3', album: '2/1/4/3', fav: '4/1/5/2', photo: '4/2/5/3' },
     android: { album: '1/1/3/3', fav: '3/1/4/2', photo: '3/2/4/3', profile: '4/1/5/3' },
   };
   for (const l of Object.values(LAYOUT)) for (const k of Object.keys(l)) if (!l[k]) delete l[k];
+  LABEL.folders = '내 바탕화면';
   const COMPACT_OFF = { mac: true, win: true, tab: true }; // 칸이 작아서 사진 없이
 
   const DOCK = [['💕', 'linear-gradient(160deg,#ffd6e4,#ff8fb4)'], ['🎵', 'linear-gradient(160deg,#ff7a95,#fa2d48)'], ['📷', 'linear-gradient(160deg,#cfe6ff,#7fb6f5)'],
@@ -108,7 +109,7 @@
         const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
         const pl = ctx.S.playlist || [];
         const wide = isWide(ctx.device);
-        const maxRows = wide ? 7 : ctx.device === 'ipad' ? 4 : 3;
+        const maxRows = wide ? 4 : ctx.device === 'ipad' ? 4 : 3;
         const rows = pl.slice(0, maxRows).map((t, i) => {
           const on = now && ctx.queueIndex === i;
           return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${i}"><span class="no">${on ? '♪' : i + 1}</span>
@@ -133,13 +134,18 @@
       }
 
       case 'folders': {
-        // 내 폴더: 노트북 앱에서 누르면 그 폴더가 열려요
-        const f = ctx.folders || { list: [], available: false };
-        const list = f.list.slice(0, f.available ? 3 : 4); // 칸 하나에 한 줄
+        // 내 바탕화면: 노트북 바탕화면의 폴더·파일을 진짜 아이콘으로. 누르면 자비스처럼 안이 펼쳐져요
+        const f = ctx.folders || { items: [], available: false };
+        const EXT = { png: '🖼️', jpg: '🖼️', jpeg: '🖼️', gif: '🖼️', webp: '🖼️', heic: '🖼️', mp4: '🎬', mov: '🎬', mkv: '🎬', avi: '🎬', mp3: '🎵', wav: '🎵', m4a: '🎵', flac: '🎵',
+          pdf: '📕', doc: '📝', docx: '📝', hwp: '📝', hwpx: '📝', txt: '📄', xls: '📊', xlsx: '📊', csv: '📊', ppt: '📽️', pptx: '📽️', zip: '📦', rar: '📦', '7z': '📦',
+          js: '💻', py: '💻', html: '💻', css: '💻', java: '💻', c: '💻', cpp: '💻', ts: '💻', json: '💻', lnk: '🚀', url: '🌐', exe: '🚀', app: '🚀' };
+        const ico = (x) => (x.icon ? `<img src="${esc(x.icon)}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`);
+        const max = 11;
+        const tiles = f.items.slice(0, max).map((x, i) => `<span class="fd" data-act="fd-open" data-i="${i}" title="${esc(x.name)}">${ico(x)}<small>${esc(x.name)}</small></span>`).join('');
         return `<div class="w w-folders" data-w="folders" ${area}><span class="tag">${esc(w.label || LABEL.folders)}</span>
-          <div class="fd-grid">${list.map((x, i) => `<span class="fd" data-act="folder" data-i="${i}" title="${esc(x.path || '')}"><i>📁</i><small>${esc(x.name)}</small></span>`).join('')}
-          ${f.available ? '<span class="fd add" data-act="folder-add"><i>＋</i><small>추가</small></span>' : ''}</div>
-          ${f.available ? '' : '<div class="fd-hint">노트북 앱에서 누르면 폴더가 열려요</div>'}</div>`;
+          ${f.available ? `<span class="tag r fd-all" data-act="fd-all">모두 보기 ${f.total ? `· ${f.total}개` : ''}</span>` : ''}
+          <div class="fd-grid">${tiles}${f.available ? '<span class="fd add" data-act="folder-add"><i>＋</i><small>폴더 추가</small></span>' : ''}</div>
+          ${f.available ? (f.items.length ? '' : '<div class="fd-hint">바탕화면이 비어 있어요</div>') : '<div class="fd-hint">노트북 앱에서는 내 바탕화면의 폴더·파일이 여기에 모여요</div>'}</div>`;
       }
 
       case 'off': {

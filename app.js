@@ -68,7 +68,10 @@ async function boot() {
   await loadFavorites();
   route();
   await checkDesktop();
-  if (!IS_OVERLAY) maybeDesktopSetup();
+  if (!IS_OVERLAY && !IS_WALLPAPER) {
+    maybeDesktopSetup();
+    if (DESKTOP?.liveSupported && !DESKTOP.liveWallpaper && localStorage.getItem('desk-setup') && !localStorage.getItem('live-asked')) setTimeout(liveWallSheet, 1200);
+  }
   handleShare();
   startNowPolling();
   // 앱을 열 때마다 조용히 새로 들은 노래 가져오기
@@ -428,48 +431,58 @@ function playChosen() {
   if (W.song.youtube) return ytPlay({ title: W.song.title, artist: W.song.sub, cover: W.song.cover, youtube: W.song.youtube, link: W.song.link });
   return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
 }
+// 바탕화면 위젯 버튼 (재생·플레이리스트·폴더 등)
+const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffle', 'track', 'add-now'];
+function handleAct(a, i) {
+  // 살아있는 바탕화면이 켜져 있으면, 꾸미기 창에서 누른 재생은 바탕화면에서 틀기
+  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL() && PLAY_ACTS.includes(a)) {
+    window.fandomDesktop.sendAction('wallpaper', { fn: 'handleAct', args: [a, i] });
+    return;
+  }
+  if (a === 'fd-open') return openDeskItem(Number(i));
+  if (a === 'fd-all') return openHud(':desktop');
+  if (a === 'pl-play') return playQueueAt(Number(i));
+  if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
+  if (a === 'pl-edit') return editPlaylist();
+  if (a === 'add-now') return addToPlaylist(currentNow());
+  if (a === 'folder') return openFolderAt(Number(i));
+  if (a === 'folder-add') return addFolder();
+  if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
+  // Spotify 앱에서 나오는 곡: 노트북 앱이면 Spotify를 직접 조작 (프리미엄 필요 없음)
+  if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
+    if (EXT.source === 'spotify-app') {
+      window.fandomDesktop.spotifyControl(a).then(() => setTimeout(pollNow, 600));
+      return;
+    }
+    if (EXT.source === 'lastfm') return toast(window.fandomDesktop ? 'Spotify 앱을 켜 두면 여기서 바로 조작할 수 있어요' : '바탕화면에서 Spotify를 조작하려면 노트북 앱을 써 주세요');
+  }
+  if (YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
+    if (a === 'toggle') ytToggle(); else if (a === 'prev') YTP.player?.seekTo(0, true); else toast('다음 곡은 유튜브 창에서 골라 주세요');
+    return;
+  }
+  if (!P.now && EXT && ['toggle', 'prev', 'next'].includes(a)) {
+    api('/api/now/control', { json: { action: a, playing: EXT.playing } }).then(() => setTimeout(pollNow, 700)).catch((err) => toast(err.message));
+    return;
+  }
+  if (a === 'pick') return openSongChooser();
+  if (a === 'song' || (a === 'toggle' && !P.now && !YTP.track && !EXT)) return playChosen();
+  if (a === 'toggle') toggle();
+  if (a === 'prev') step(-1);
+  if (a === 'next') step(1);
+  if (a === 'album') {
+    if (P.from === 'album' && P.now) return toggle();
+    if (albumList().length) return playAt(albumList(), 0, 'album');
+    // 앨범 기록이 없으면 '올해의 노래', 그것도 없으면 고르기 창
+    return playChosen();
+  }
+  if (a === 'shuffle') { const l = albumList().sort(() => Math.random() - 0.5); playAt(l, 0, 'album'); }
+  if (a === 'track') playAt(albumList(), Number(i), 'album');
+}
 function onDeskClick(e) {
   const act = e.target.closest('[data-act]');
   if (act) {
     e.stopPropagation();
-    const a = act.dataset.act;
-    if (a === 'pl-play') return playQueueAt(Number(act.dataset.i));
-    if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
-    if (a === 'pl-edit') return editPlaylist();
-    if (a === 'add-now') return addToPlaylist(currentNow());
-    if (a === 'folder') return openFolderAt(Number(act.dataset.i));
-    if (a === 'folder-add') return addFolder();
-    if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
-    // Spotify 앱에서 나오는 곡: 노트북 앱이면 Spotify를 직접 조작 (프리미엄 필요 없음)
-    if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
-      if (EXT.source === 'spotify-app') {
-        window.fandomDesktop.spotifyControl(a).then(() => setTimeout(pollNow, 600));
-        return;
-      }
-      if (EXT.source === 'lastfm') return toast(window.fandomDesktop ? 'Spotify 앱을 켜 두면 여기서 바로 조작할 수 있어요' : '바탕화면에서 Spotify를 조작하려면 노트북 앱을 써 주세요');
-    }
-    if (YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
-      if (a === 'toggle') ytToggle(); else if (a === 'prev') YTP.player?.seekTo(0, true); else toast('다음 곡은 유튜브 창에서 골라 주세요');
-      return;
-    }
-    if (!P.now && EXT && ['toggle', 'prev', 'next'].includes(a)) {
-      api('/api/now/control', { json: { action: a, playing: EXT.playing } }).then(() => setTimeout(pollNow, 700)).catch((err) => toast(err.message));
-      return;
-    }
-    if (a === 'pick') return openSongChooser();
-    if (a === 'song' || (a === 'toggle' && !P.now && !YTP.track && !EXT)) return playChosen();
-    if (a === 'toggle') toggle();
-    if (a === 'prev') step(-1);
-    if (a === 'next') step(1);
-    if (a === 'album') {
-      if (P.from === 'album' && P.now) return toggle();
-      if (albumList().length) return playAt(albumList(), 0, 'album');
-      // 앨범 기록이 없으면 '올해의 노래', 그것도 없으면 고르기 창
-      return playChosen();
-    }
-    if (a === 'shuffle') { const l = albumList().sort(() => Math.random() - 0.5); playAt(l, 0, 'album'); }
-    if (a === 'track') playAt(albumList(), Number(act.dataset.i), 'album');
-    return;
+    return handleAct(act.dataset.act, act.dataset.i);
   }
   const w = e.target.closest('[data-w]');
   if (!w) return;
@@ -663,7 +676,10 @@ async function pollNow() {
 function startNowPolling() {
   clearInterval(extTimer);
   // 노트북 앱에서는 창이 숨겨져 있어도 계속 확인 (바탕화면 자동 업데이트)
-  extTimer = setInterval(() => { if (document.visibilityState === 'visible' || DESKTOP) pollNow(); }, window.fandomDesktop?.spotifyNow ? 3000 : 5000);
+  extTimer = setInterval(() => {
+    if (LIVE_WALL() && !IS_WALLPAPER) return; // 바탕화면 창이 대신 확인
+    if (document.visibilityState === 'visible' || DESKTOP) pollNow();
+  }, window.fandomDesktop?.spotifyNow ? 3000 : 5000);
   pollNow();
 }
 setInterval(updateProgress, 1000);
@@ -705,7 +721,7 @@ function renderScreen(dev, opts = {}) {
   // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로
   const theme = (now?.cover && artTheme(now.cover)) || currentTheme();
   const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
-  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: { list: folderList(), available: FOLDERS_OK() } }), theme: theme || { wall: base[0], dark: base[2] } };
+  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: deskWidgetData() }), theme: theme || { wall: base[0], dark: base[2] } };
 }
 
 // ───────────── 유튜브 재생 (유튜브·유튜브 뮤직 링크는 전곡 재생) ─────────────
@@ -913,6 +929,11 @@ const songRow = (t, i) => `<button data-i="${i}"><span class="sl-cover" style="$
 
 // 고른 곡: '올해의 노래'로 하고 바로 재생, 또는 플레이리스트에 담기
 function picked(t, mode) {
+  if (typeof IS_OVERLAY !== 'undefined' && IS_OVERLAY && LIVE_WALL()) {
+    window.fandomDesktop.sendAction('wallpaper', { fn: 'picked', args: [t, mode] });
+    closeSheet(); window.fandomDesktop.hideOverlay();
+    return;
+  }
   if (mode === 'add') return addToPlaylist(t);
   setSongFromTrack(t);
   startTrack(t);
@@ -1399,6 +1420,7 @@ const deskBridge = window.fandomDesktop ? {
 async function checkDesktop() {
   try { DESKTOP = (await deskBridge.status()) || null; } catch { DESKTOP = null; }
   await loadDeskFolders();
+  if (FOLDERS_OK() && !window.__deskTimer) { loadDeskItems(); window.__deskTimer = setInterval(loadDeskItems, 20000); }
   $('#desk-panel').classList.toggle('hidden', !DESKTOP);
 }
 const autoWallOn = () => DESKTOP && localStorage.getItem('desk-setup') && localStorage.getItem('auto-wall') !== 'off';
@@ -1406,6 +1428,7 @@ const autoWallOn = () => DESKTOP && localStorage.getItem('desk-setup') && localS
 // 무언가 바뀌면 (노래 고르기, 사진 추가, 위젯 편집, 배경 변경) 잠깐 기다렸다가 바탕화면 다시 만들기
 function desktopChanged() {
   if (!autoWallOn() || Date.now() - lastApply < 2500) return;
+  if (LIVE_WALL() && !IS_WALLPAPER) return; // 바탕화면 창이 알아서
   clearTimeout(deskTimer);
   deskTimer = setTimeout(() => applyDesktopNow({ quiet: true }).catch(() => {}), 1500);
 }
@@ -1466,6 +1489,7 @@ function desktopSetupSheet() {
       await applyDesktopNow();
       lastApply = Date.now();
       closeSheet();
+      if (DESKTOP?.liveSupported && !localStorage.getItem('live-asked')) setTimeout(liveWallSheet, 500);
     } catch { btn.disabled = false; btn.textContent = '다시 시도'; }
   };
   $('[data-later]', box).onclick = () => { localStorage.setItem('desk-asked', '1'); closeSheet(); };
@@ -1482,6 +1506,9 @@ async function renderDeskPanel() {
   DESKTOP = (await deskBridge.status()) || DESKTOP;
   $('#auto-wall').checked = !!autoWallOn();
   $('#autostart').checked = !!DESKTOP.autostart;
+  $('#live-rows').classList.toggle('hidden', !DESKTOP.liveSupported);
+  $('#live-wall').checked = !!DESKTOP.liveWallpaper;
+  $('#hide-icons').checked = !!DESKTOP.hideIcons;
   $('#desk-folder').textContent = DESKTOP.folder;
 }
 $('#auto-wall').onchange = (e) => {
@@ -1492,6 +1519,130 @@ $('#autostart').onchange = async (e) => {
   const r = await deskBridge.autostart(e.target.checked).catch(() => ({}));
   toast(r?.ok ? (e.target.checked ? '컴퓨터를 켤 때 자동으로 실행돼요' : '자동 실행을 껐어요') : '바꾸지 못했어요');
 };
+$('#live-wall').onchange = (e) => setLiveWallpaper(e.target.checked);
+$('#hide-icons').onchange = async (e) => { await window.fandomDesktop.setHideIcons(e.target.checked); toast(e.target.checked ? '바탕화면 아이콘을 숨겼어요 (내 바탕화면 위젯에 있어요)' : '바탕화면 아이콘을 다시 보여요'); };
 $('#desk-apply').onclick = () => applyDesktopNow().catch(() => {});
+
+// ═════════════ 내 바탕화면 (노트북 바탕화면의 폴더·파일) + 자비스 스타일 폴더 스캔 ═════════════
+let DESK_ITEMS = [], DESK_TOTAL = 0;
+const ICONS = new Map(); // 경로 → 진짜 아이콘 그림
+async function loadDeskItems() {
+  if (!window.fandomDesktop?.listDir) return;
+  try {
+    const r = await window.fandomDesktop.listDir(':desktop');
+    DESK_ITEMS = r.entries; DESK_TOTAL = r.total;
+  } catch { return; }
+  // 위젯에 보이는 것들의 진짜 아이콘 (Windows 바로가기·앱 아이콘 등)
+  const need = deskItems().slice(0, 12).filter((x) => !ICONS.has(x.path));
+  await Promise.all(need.map(async (x) => ICONS.set(x.path, await window.fandomDesktop.fileIcon(x.path).catch(() => null))));
+  redraw();
+}
+// 내가 추가한 폴더 + 바탕화면에 있는 것들
+function deskItems() {
+  const pinned = (S.folders || []).filter((f) => f.path).map((f) => ({ name: f.name, path: f.path, dir: true, pinned: true }));
+  return [...pinned, ...DESK_ITEMS.filter((x) => !pinned.some((p) => p.path === x.path))];
+}
+function deskWidgetData() {
+  return { items: deskItems().map((x) => ({ ...x, icon: ICONS.get(x.path) || null })), total: DESK_TOTAL + (S.folders?.length || 0), available: FOLDERS_OK() };
+}
+async function openDeskItem(i) {
+  const x = deskItems()[i];
+  if (!x) return;
+  if (x.dir) return openHud(x.path);
+  const r = await window.fandomDesktop.openPath(x.path);
+  if (!r?.ok) toast(r?.error || '열지 못했어요');
+}
+
+// 폴더 스캔 HUD
+const HUD = { stack: [] };
+const fmtSize = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)}GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)}MB` : n > 1e3 ? `${Math.round(n / 1e3)}KB` : `${n}B`);
+async function openHud(dir, { push = true } = {}) {
+  if (!FOLDERS_OK()) return toast('노트북 앱에서 폴더 안을 볼 수 있어요');
+  const r = await window.fandomDesktop.listDir(dir);
+  if (!r) return toast('폴더를 열지 못했어요');
+  if (push) HUD.stack.push({ path: r.path, name: r.name });
+  const files = r.entries.filter((x) => !x.dir), dirs = r.entries.filter((x) => x.dir);
+  const size = files.reduce((a, x) => a + (x.size || 0), 0);
+  const EXT = { png: '🖼️', jpg: '🖼️', jpeg: '🖼️', gif: '🖼️', webp: '🖼️', mp4: '🎬', mov: '🎬', mp3: '🎵', wav: '🎵', m4a: '🎵', pdf: '📕', doc: '📝', docx: '📝', hwp: '📝', txt: '📄', xls: '📊', xlsx: '📊', ppt: '📽️', pptx: '📽️', zip: '📦', lnk: '🚀', exe: '🚀' };
+  const hud = $('#hud');
+  hud.innerHTML = `<div class="hud-panel"><div class="hud-scan"></div>
+    <div class="hud-head"><div class="hud-ring">📁</div>
+      <div class="hud-title"><div class="hud-kick">FOLDER SCAN · 폴더 분석</div><div class="hud-name">${esc(r.name)}</div>
+        <div class="hud-crumbs">${HUD.stack.map((c, i) => `<span data-crumb="${i}">${esc(c.name)}</span>`).join('<em>›</em>')}</div></div>
+      <div class="hud-stats"><div><b>${dirs.length}</b><span>FOLDERS</span></div><div><b>${files.length}</b><span>FILES</span></div><div><b>${fmtSize(size)}</b><span>SIZE</span></div></div></div>
+    <div class="hud-btns">${HUD.stack.length > 1 ? '<button class="hud-btn" data-back>← 뒤로</button>' : ''}
+      ${r.path !== ':desktop' ? '<button class="hud-btn" data-explorer>탐색기에서 열기</button>' : ''}<button class="hud-btn close" data-close>✕ 닫기</button></div>
+    <div class="hud-grid">${r.entries.length ? r.entries.map((x, i) => `<div class="hud-item" data-i="${i}" style="animation-delay:${Math.min(i, 40) * 18}ms" title="${esc(x.name)}">
+        ${ICONS.get(x.path) ? `<img src="${esc(ICONS.get(x.path))}" alt="">` : `<i>${x.dir ? '📁' : EXT[x.ext] || '📄'}</i>`}<b>${esc(x.name)}</b><small>${x.dir ? '폴더' : fmtSize(x.size || 0)}</small></div>`).join('')
+      : '<div class="hud-empty">비어 있는 폴더예요</div>'}</div></div>`;
+  hud.classList.add('open');
+  $$('.hud-item', hud).forEach((el) => el.onclick = async () => {
+    const x = r.entries[el.dataset.i];
+    if (x.dir) return openHud(x.path);
+    const res = await window.fandomDesktop.openPath(x.path);
+    if (!res?.ok) toast(res?.error || '열지 못했어요');
+  });
+  $('[data-close]', hud).onclick = closeHud;
+  $('[data-back]', hud)?.addEventListener('click', () => { HUD.stack.pop(); openHud(HUD.stack[HUD.stack.length - 1].path, { push: false }); });
+  $('[data-explorer]', hud)?.addEventListener('click', () => window.fandomDesktop.openPath(r.path));
+  $$('[data-crumb]', hud).forEach((el) => el.onclick = () => { HUD.stack = HUD.stack.slice(0, Number(el.dataset.crumb) + 1); openHud(HUD.stack[HUD.stack.length - 1].path, { push: false }); });
+  hud.onclick = (e) => { if (e.target === hud) closeHud(); };
+  // 아이콘은 나중에 채우기
+  const need = r.entries.slice(0, 80).filter((x) => !ICONS.has(x.path));
+  if (need.length) Promise.all(need.map(async (x) => ICONS.set(x.path, await window.fandomDesktop.fileIcon(x.path).catch(() => null)))).then(() => {
+    if (hud.classList.contains('open') && HUD.stack[HUD.stack.length - 1]?.path === r.path) {
+      $$('.hud-item', hud).forEach((el) => { const x = r.entries[el.dataset.i]; const ic = ICONS.get(x?.path); if (ic && !$('img', el)) { $('i', el)?.remove(); el.insertAdjacentHTML('afterbegin', `<img src="${ic}" alt="">`); el.style.animation = 'none'; el.style.opacity = 1; } });
+    }
+  });
+}
+function closeHud() { $('#hud').classList.remove('open'); HUD.stack = []; }
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#hud').classList.contains('open')) { e.stopImmediatePropagation(); closeHud(); } }, true);
+
+// ═════════════ 살아있는 바탕화면 (Windows: 바탕화면을 직접 눌러서 쓰기) ═════════════
+const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!window.fandomDesktop;
+const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
+// 다른 창에서 넘어온 일 처리
+window.fandomDesktop?.onAction?.(({ fn, args }) => {
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap }[fn];
+  if (f) f(...(args || []));
+});
+if (IS_WALLPAPER) {
+  document.body.classList.add('wallpaper-mode');
+  // 바탕화면 창은 글자를 칠 수 없어서, 입력이 필요한 창은 '꾸미기' 창에서 열기
+  const viaOverlay = (fn) => (...args) => window.fandomDesktop.sendAction('overlay', { fn, args });
+  openSongChooser = viaOverlay('openSongChooser');
+  editWidget = viaOverlay('editWidget');
+  editPlaylist = viaOverlay('editPlaylist');
+  editFolders = viaOverlay('editFolders');
+  applyWallpaper = viaOverlay('applyWallpaper');
+}
+
+// 살아있는 바탕화면 켜기/끄기 (설정·처음 안내)
+async function setLiveWallpaper(on, hideIcons) {
+  if (hideIcons !== undefined) await window.fandomDesktop.setHideIcons(hideIcons);
+  const r = await window.fandomDesktop.setLiveWallpaper(on);
+  DESKTOP = (await deskBridge.status()) || DESKTOP;
+  if (!r?.ok) toast(r?.error || '켜지 못했어요');
+  else toast(on ? '✨ 이제 바탕화면을 직접 눌러서 쓸 수 있어요' : '살아있는 바탕화면을 껐어요');
+  renderDeskPanel();
+  return r;
+}
+function liveWallSheet() {
+  localStorage.setItem('live-asked', '1');
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  box.innerHTML = `<p class="hint" style="margin:0">덕질로그를 <b>진짜 바탕화면</b>으로 깔아요. 이제 바탕화면에서 바로 노래를 누르고, 플레이리스트를 틀고, 폴더를 열 수 있어요.</p>
+    <label class="switch-row"><input type="checkbox" id="lw-icons" checked><span class="sw"></span><span>바탕화면 아이콘은 숨기고 <b>'내 바탕화면'</b> 위젯에 모아 보기 <small>(언제든 되돌릴 수 있어요)</small></span></label>
+    <p class="hint" style="margin:0">💡 노래 검색처럼 글자를 쳐야 하는 창은 잠깐 앞으로 떠요. 끄려면 설정 또는 작업 표시줄 아이콘 → 종료.</p>
+    <button class="btn" data-on>완료 — 바탕화면을 살아있게</button><button class="btn ghost" data-later>나중에</button>`;
+  $('[data-on]', box).onclick = async (e) => {
+    e.currentTarget.disabled = true; e.currentTarget.textContent = '바탕화면에 까는 중…';
+    await setLiveWallpaper(true, $('#lw-icons', box).checked);
+    closeSheet();
+  };
+  $('[data-later]', box).onclick = closeSheet;
+  openSheet('🖱️ 바탕화면을 직접 눌러서 쓸까요?', box);
+}
+
 
 boot();

@@ -170,6 +170,10 @@
           <p class="hint">연결 프로그램이 켜져 있어요. 노래를 고르거나 사진·기록을 추가하면 이 노트북의 바탕화면이 자동으로 바뀌어요.</p>
           <label class="switch-row"><input type="checkbox" id="auto-wall"><span class="sw"></span><span>바뀔 때마다 바탕화면 자동 적용</span></label>
           <label class="switch-row"><input type="checkbox" id="autostart"><span class="sw"></span><span>컴퓨터를 켤 때 자동으로 실행</span></label>
+          <div id="live-rows" class="hidden">
+            <label class="switch-row"><input type="checkbox" id="live-wall"><span class="sw"></span><span>바탕화면을 직접 눌러서 쓰기 <small>(살아있는 바탕화면)</small></span></label>
+            <label class="switch-row"><input type="checkbox" id="hide-icons"><span class="sw"></span><span>바탕화면 아이콘 숨기기 <small>('내 바탕화면' 위젯에 모아 보기)</small></span></label>
+          </div>
           <button class="btn" id="desk-apply" style="margin-top:12px">지금 바탕화면에 적용</button>
           <p class="hint" style="margin:10px 0 0">바탕화면 이미지 저장 위치: <code id="desk-folder"></code></p>
         </section>
@@ -210,6 +214,7 @@
     <div class="yt-head"><span id="yt-title"></span><button id="yt-open" aria-label="유튜브에서 열기">↗</button><button id="yt-size" aria-label="크게/작게">⤢</button><button id="yt-close" aria-label="닫기">✕</button></div>
     <div class="yt-frame"><div id="yt-player"></div></div>
   </div>
+  <div id="hud" class="hud" aria-live="polite"></div>
   <div id="lightbox" class="lightbox hidden"><img alt="" /></div>
   <div id="toast" class="toast"></div>
 
