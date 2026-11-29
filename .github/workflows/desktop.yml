@@ -1,10 +1,12 @@
 # 노트북 앱 만들기: main에 올리면 Windows 설치 파일(.exe)과 Mac 앱(.dmg)을 만들어
-# Releases의 'desktop-latest'에 올려요
+# Releases의 'desktop-latest'에 올려요. 버전은 빌드할 때마다 자동으로 올라가고(1.7.<빌드 번호>),
+# 이미 설치한 앱은 latest.yml(Windows) / latest-mac.json(Mac)을 보고 스스로 업데이트해요.
+# 화면(public)은 앱이 웹사이트에서 바로 불러오므로, 화면만 바뀌면 앱을 다시 만들지 않아요.
 name: 노트북 앱 만들기
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', 'server.js', 'public/**', 'package.json', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'server.js', 'package.json', 'package-lock.json', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,10 +21,15 @@ jobs:
         include:
           - os: windows-latest
             target: --win
-            file: dist/FandomLog-Setup.exe
+            files: |
+              dist/FandomLog-Setup.exe
+              dist/FandomLog-Setup.exe.blockmap
+              dist/latest.yml
           - os: macos-latest
             target: --mac
-            file: dist/FandomLog-mac.dmg
+            files: |
+              dist/FandomLog-mac.dmg
+              dist/latest-mac.json
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -30,9 +37,14 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - name: 버전 올리기 (빌드마다 자동)
+        run: npm pkg set version=1.7.${{ github.run_number }}
       - run: npx electron-builder ${{ matrix.target }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Mac 업데이트 정보
+        if: runner.os == 'macOS'
+        run: node -e "require('fs').writeFileSync('dist/latest-mac.json', JSON.stringify({ version: require('./package.json').version, file: 'FandomLog-mac.dmg' }))"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-latest
@@ -41,5 +53,5 @@ jobs:
             ## 덕질로그 노트북 앱
             - **Windows**: `FandomLog-Setup.exe`를 받아 실행하세요. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요.
             - **Mac**: `FandomLog-mac.dmg`를 열고 덕질로그를 응용 프로그램 폴더로 옮기세요. 처음 열 때 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 누르세요.
-          files: ${{ matrix.file }}
+          files: ${{ matrix.files }}
           make_latest: true

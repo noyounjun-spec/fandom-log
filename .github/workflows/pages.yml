@@ -13,6 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: touch public/.nojekyll
+      # 열려 있는 앱·탭이 새 버전을 알아채고 스스로 새로 고침하도록
+      - run: echo "{\"v\":\"${GITHUB_SHA}\"}" > public/version.json
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

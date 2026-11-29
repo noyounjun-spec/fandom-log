@@ -2,7 +2,7 @@
 // 화면은 웹사이트(GitHub Pages)에서 불러와요 → GitHub에서 화면을 고치면 앱도 자동으로 최신이 돼요.
 // 바탕화면 바꾸기·자동 실행 같은 컴퓨터 기능만 앱 안에 들어 있어요.
 // 인터넷이 없으면 앱 안에 들어 있는 화면으로 열려요.
-const { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, screen, globalShortcut, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, screen, globalShortcut, dialog, net, powerMonitor } = require('electron');
 const path = require('path');
 const { startServer, applyWallpaperPng, WALL_DIR } = require('../server.js');
 
@@ -384,23 +384,114 @@ app.whenReady().then(async () => {
   const img = nativeImage.createFromPath(ICON).resize({ width: process.platform === 'darwin' ? 18 : 16 });
   tray = new Tray(img);
   tray.setToolTip('덕질로그');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '덕질로그 열기', click: show },
-    { label: '바탕화면에서 꾸미기', accelerator: SHORTCUT, click: openOverlay },
-    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); overlay?.loadURL(`${REMOTE}?overlay=1#live`); } },
-    { type: 'separator' },
-    { label: '종료', click: () => { quitting = true; app.quit(); } },
-  ]));
+  buildTray();
   tray.on('click', openOverlay);
   globalShortcut.register(SHORTCUT, openOverlay);
   create();
   // 컴퓨터를 켤 때 자동 실행된 경우엔 창 없이 조용히
   if (process.argv.includes('--hidden') || app.getLoginItemSettings().wasOpenedAsHidden) win.hide();
   if (prefs.liveWallpaper) startLiveWallpaper();
+  // 앱 자동 업데이트: 켜고 30초 뒤, 그다음엔 3시간마다 새 버전 확인
+  setTimeout(checkAppUpdate, 30e3);
+  setInterval(checkAppUpdate, 3 * 3600e3);
+  // 받아 둔 새 버전은 컴퓨터를 15분 넘게 안 쓰고 있을 때 조용히 설치하고 다시 켜요 (끌 때도 설치돼요)
+  setInterval(() => { if (updateReady && powerMonitor.getSystemIdleTime() >= 15 * 60) installUpdate(true); }, 5 * 60e3);
 });
 
+function buildTray() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '덕질로그 열기', click: show },
+    { label: '바탕화면에서 꾸미기', accelerator: SHORTCUT, click: openOverlay },
+    { label: '새로 고침 (최신 화면 받기)', click: () => { usingLocal = false; show(); win.loadURL(`${REMOTE}#recap`); wall?.loadURL(`${REMOTE}?wallpaper=1#live`); overlay?.loadURL(`${REMOTE}?overlay=1#live`); } },
+    ...(updateReady ? [{ label: `✨ 새 버전 v${updateReady.version} 설치하고 다시 시작`, click: () => installUpdate(true) }] : []),
+    { type: 'separator' },
+    { label: `종료 (v${app.getVersion()})`, click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.setToolTip(updateReady ? `덕질로그 — 새 버전 v${updateReady.version} 준비됨` : '덕질로그');
+}
+
+// ═════════════ 앱 자동 업데이트 ═════════════
+// GitHub Releases의 'desktop-latest'에 새 버전이 올라오면 뒤에서 받아 두었다가 설치해요.
+// Windows: electron-updater (설치 파일을 조용히 실행)
+// Mac: 서명 없는 앱이라 macOS 기본 업데이트를 못 써서, 새 dmg를 받아 응용 프로그램 폴더의 앱을 바꿔 끼워요
+const RELEASE = 'https://github.com/noyounjun-spec/fandom-log/releases/download/desktop-latest';
+let updateReady = null, checking = false, winUpdater = null;
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+function markReady(version, extra = {}) {
+  if (updateReady?.version === version) return;
+  updateReady = { version, ...extra };
+  wlog(`새 버전 v${version} 받아 둠 (지금 v${app.getVersion()})`);
+  buildTray();
+  try { tray?.displayBalloon?.({ title: '덕질로그', content: `새 버전 v${version}이 준비됐어요. 쉬는 동안 자동으로 설치돼요.` }); } catch {}
+}
+async function checkAppUpdate() {
+  if (!app.isPackaged || checking || updateReady) return;
+  checking = true;
+  try {
+    if (process.platform === 'win32') {
+      if (!winUpdater) {
+        winUpdater = require('electron-updater').autoUpdater;
+        winUpdater.setFeedURL({ provider: 'generic', url: RELEASE });
+        winUpdater.autoDownload = true;
+        winUpdater.autoInstallOnAppQuit = true; // 끌 때도 설치
+        winUpdater.logger = { info: () => {}, warn: (m) => wlog(`업데이트: ${m}`), error: (m) => wlog(`업데이트 오류: ${m}`), debug: () => {} };
+        winUpdater.on('update-downloaded', (i) => markReady(i.version));
+        winUpdater.on('error', (e) => wlog(`업데이트 오류: ${e?.message || e}`));
+      }
+      await winUpdater.checkForUpdates();
+    } else if (process.platform === 'darwin') {
+      await checkMacUpdate();
+    }
+  } catch (e) { wlog(`업데이트 확인 실패: ${e.message}`); }
+  checking = false;
+}
+async function checkMacUpdate() {
+  const r = await net.fetch(`${RELEASE}/latest-mac.json?t=${Date.now()}`, { cache: 'no-store' });
+  if (!r.ok) return;
+  const info = await r.json();
+  if (!info?.version || !newer(info.version, app.getVersion())) return;
+  const appPath = path.resolve(process.execPath, '..', '..', '..'); // …/덕질로그.app
+  if (!appPath.endsWith('.app') || appPath.startsWith('/Volumes/')) return wlog('Mac 업데이트: 응용 프로그램 폴더에서 실행하지 않아 건너뜀');
+  try { fs.accessSync(path.dirname(appPath), fs.constants.W_OK); } catch { return wlog('Mac 업데이트: 앱 폴더에 쓸 수 없어 건너뜀'); }
+  const dmg = path.join(app.getPath('temp'), `FandomLog-${info.version}.dmg`);
+  if (!fs.existsSync(dmg)) {
+    const res = await net.fetch(`${RELEASE}/${info.file || 'FandomLog-mac.dmg'}?v=${info.version}`);
+    if (!res.ok) throw new Error(`dmg ${res.status}`);
+    const tmp = `${dmg}.part`;
+    await require('stream/promises').pipeline(require('stream').Readable.fromWeb(res.body), fs.createWriteStream(tmp));
+    fs.renameSync(tmp, dmg);
+  }
+  markReady(info.version, { dmg, appPath });
+}
+// relaunch: 설치 뒤 다시 켜기
+function installUpdate(relaunch) {
+  if (!updateReady || updateReady.installing) return;
+  updateReady.installing = true; // 두 번 실행되지 않게
+  wlog(`새 버전 v${updateReady.version} 설치 시작`);
+  if (process.platform === 'win32' && winUpdater) {
+    quitting = true;
+    return winUpdater.quitAndInstall(true, relaunch); // 조용히 설치
+  }
+  if (process.platform === 'darwin' && updateReady.dmg) {
+    const sh = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.5; done
+MP=$(mktemp -d /tmp/fandomlog.XXXXXX)
+hdiutil attach -nobrowse -quiet -mountpoint "$MP" "$DMG" || { ${relaunch ? 'open "$APP"; ' : ''}exit 1; }
+SRC=$(ls -d "$MP"/*.app | head -1)
+if [ -n "$SRC" ] && ditto "$SRC" "$APP.new"; then rm -rf "$APP" && mv "$APP.new" "$APP"; else rm -rf "$APP.new"; fi
+hdiutil detach -quiet "$MP"; rm -f "$DMG"
+${relaunch ? 'open "$APP"' : ''}`;
+    require('child_process').spawn('/bin/bash', ['-c', sh], { detached: true, stdio: 'ignore', env: { ...process.env, DMG: updateReady.dmg, APP: updateReady.appPath } }).unref();
+    quitting = true;
+    app.quit();
+  }
+}
+
 app.on('activate', show); // Mac: 독 아이콘 클릭
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => {
+  quitting = true;
+  if (process.platform === 'darwin' && updateReady?.dmg) installUpdate(false);
+});
 // 끌 때는 아이콘을 다시 보이게 하고 바탕화면을 원래대로
 let cleaned = false;
 app.on('will-quit', (e) => {

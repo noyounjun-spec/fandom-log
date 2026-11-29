@@ -69,6 +69,15 @@
       "extendInfo": {
         "NSAppleEventsUsageDescription": "노트북 바탕화면을 덕질로그 화면으로 바꾸는 데 필요해요."
       }
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/noyounjun-spec/fandom-log/releases/download/desktop-latest"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.3.9"
   }
 }
