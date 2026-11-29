@@ -23,7 +23,7 @@
   };
 
   // 위젯 배치 (CSS grid-area: 줄시작 / 칸시작 / 줄끝 / 칸끝)
-  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', rank: '1/8/3/9', photo: '3/1/6/3', video: '4/3/6/5', folders: '4/5/6/8', memo: '3/8/5/9', off: '5/8/6/9' };
+  const WIDE = { profile: '1/1/3/3', fav: '1/3/4/5', album: '1/5/4/8', photo: '3/1/6/3', video: '4/3/6/5', folders: '4/5/6/8', memo: '1/8/5/9', off: '5/8/6/9' };
   const LAYOUT = {
     mac: WIDE, win: WIDE,
     tab: { ...WIDE, folders: undefined, goods: '4/5/6/8' }, // 갤럭시 탭은 폴더 대신 굿즈
@@ -68,7 +68,15 @@
       <div class="cap">${w.title ? `<b>${esc(w.title)}</b>` : ''}${esc(w.sub || '')}</div></div>`;
 
     switch (id) {
-      case 'fav': case 'photo': case 'goods': return photoCard(`w-${id}`);
+      case 'fav': {
+        const ms = w.members || [];
+        if (!ms.length) return photoCard('w-fav');
+        const max = isWide(ctx.device) ? 8 : 3;
+        const circles = ms.slice(0, max).map((m, i) => `<span class="fv" data-act="fav-member" data-i="${i}"><span class="fv-c">${m.photo ? `<i style="background-image:url('${esc(m.photo)}')"></i>` : '♥'}</span><small>${esc(m.name || '이름')}</small></span>`).join('');
+        return `<div class="w w-fav has-members ${img ? '' : 'noimg'}" data-w="fav" ${area}>${img ? bg(img) : ''}<span class="tag">${esc(w.label || LABEL.fav)}</span>
+          <div class="fv-wrap"><div class="fv-row">${circles}${ms.length > max ? `<span class="fv more" data-act="fav-edit"><span class="fv-c">+${ms.length - max}</span><small>더 보기</small></span>` : ''}<span class="fv add" data-act="fav-add"><span class="fv-c">＋</span><small>추가</small></span></div></div></div>`;
+      }
+      case 'photo': case 'goods': return photoCard(`w-${id}`);
       case 'video': return photoCard('w-video', `${img ? '<div class="play">▶</div>' : ''}<div class="vbar"><i></i></div>`);
 
       case 'profile': {
@@ -76,10 +84,13 @@
         const avUrl = ctx.S.avatar && window.LocalServer.photoUrl(ctx.S.avatar);
         const av = avUrl ? `<div class="bgimg" style="background-image:url('${esc(avUrl)}')"></div>` : esc([...nick][0] || '♥');
         const st = ctx.D.stats;
+        const day0 = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+        const days = st.startDate ? Math.max(1, Math.round((day0(Date.now()) - day0(st.startDate)) / 864e5) + 1) : st.days;
+        const favN = (ctx.S.w?.fav?.members || []).length || st.favCount;
         return `<div class="w w-profile" data-w="profile" ${area}>
           <div class="pf-top"><div class="avatar">${av}</div><div style="min-width:0">
             <div class="pf-nick">${esc(nick)}</div><div class="pf-handle">${esc(ctx.S.handle || '@my.fandom.log')}</div></div></div>
-          <div class="pf-stats"><div><b>${st.total.toLocaleString()}</b><span>기록</span></div><div><b>${st.days}</b><span>덕질한 날</span></div><div><b>${st.favCount}</b><span>최애</span></div></div>
+          <div class="pf-stats"><div><b>${st.total.toLocaleString()}</b><span>기록</span></div><div><b>${days.toLocaleString()}</b><span>덕질한 날</span></div><div><b>${favN}</b><span>최애</span></div></div>
           <div class="pf-quote"><span class="hl">${esc(ctx.S.quote || '올해 한마디')}</span></div></div>`;
       }
 

@@ -297,6 +297,17 @@
     return added;
   }
 
+  // 덕질을 시작한 날: 입덕일·첫 기록·앱을 처음 연 날 중 가장 이른 날
+  async function startDate(all, favs) {
+    const c = [];
+    favs.forEach((f) => f.since && c.push(new Date(f.since)));
+    all.forEach((a) => c.push(new Date(a.occurred_at)));
+    const pr = await kvGet('profile', {});
+    if (pr.startedAt) c.push(new Date(pr.startedAt));
+    const ok = c.filter((d) => !isNaN(d));
+    return ok.length ? new Date(Math.min(...ok)).toISOString() : new Date().toISOString();
+  }
+
   // ───────────── 연말결산 계산 ─────────────
   async function recap(year) {
     const all = await acts();
@@ -349,7 +360,7 @@
     const profile = await kvGet('profile', {});
     return {
       year, years, nick: profile.nick || '나의 덕질', settings: await kvGet(`recap:${year}`, {}), playlist,
-      stats: { total: Y.length, days, spending, counts, favCount: favs.length, monthly },
+      stats: { total: Y.length, days, spending, counts, favCount: favs.length, monthly, startDate: await startDate(all, favs) },
       auto: {
         fav: topFav && { title: topFav.name, sub: `${favTop[1].n}개 기록`, photo: favPhoto?.id || null, color: topFav.color },
         song: songObj && { title: songObj.title, sub: songObj.artist, cover: songObj.cover, n: topSong.n, preview: songObj.preview, link: songObj.link },
@@ -410,6 +421,7 @@
 
     if (p === '/api/me' && M === 'GET') {
       const it = await ints(), profile = await kvGet('profile', {});
+      if (!profile.startedAt) { profile.startedAt = new Date().toISOString(); await kvSet('profile', profile); } // 앱을 처음 연 날
       return { display_name: profile.nick || '', integrations: Object.fromEntries(Object.entries(it).map(([k, v]) => [k, { connected: true, last_synced_at: v.last_synced_at, username: v.username, hasTop: !!v.top }])),
         available: { spotify: !!CONFIG.spotifyClientId, lastfm: !!CONFIG.lastfmApiKey } };
     }

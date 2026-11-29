@@ -464,6 +464,9 @@ function handleAct(a, i) {
   }
   if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
   if (a === 'top-play') { const t = (R.playlist || []).filter((x) => x.n)[Number(i)]; return t && startTrack({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link }); }
+  if (a === 'fav-member') return openFavMember(Number(i));
+  if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
+  if (a === 'fav-edit') return openFavCircles();
   if (a === 'fd-open') return openDeskItem(Number(i));
   if (a === 'fd-all') return openHud(':desktop');
   if (a === 'pl-play') return playQueueAt(Number(i));
@@ -516,6 +519,7 @@ function onDeskClick(e) {
   if (!w) return;
   if (w.dataset.w === 'song' || w.dataset.w === 'album') return openSongChooser();
   if (w.dataset.w === 'folders') return editFolders();
+  if (w.dataset.w === 'fav') return openFavCircles();
   if (w.dataset.w === 'video' && Recap.merged(R, S).video.youtube) return openFancam();
   if (view === 'live' && (w.dataset.w === 'album' || w.dataset.w === 'rank')) return openSongPicker();
   editWidget(w.dataset.w);
@@ -534,12 +538,13 @@ function widgetRatio(id) {
   const box = el?.querySelector('.off-photo') || el;
   return box && box.offsetWidth && box.offsetHeight ? box.offsetWidth / box.offsetHeight : 1;
 }
-async function openCropper(id) {
-  const o = (S.w[id] ||= {});
+// opts: { src, ratio, state, round, title, outMax, onSave(crop, state) } — 최애 동그라미처럼 위젯이 아닌 곳에도
+async function openCropper(id, opts = {}) {
+  const o = opts.onSave ? { cropState: opts.state } : (S.w[id] ||= {});
   const W = Recap.merged(R, S)[id] || {};
-  const src = Recap.imgUrl({ ...W, crop: null });
+  const src = opts.src || Recap.imgUrl({ ...W, crop: null });
   if (!src) return toast('먼저 사진을 넣어 주세요');
-  const ratio = widgetRatio(id);
+  const ratio = opts.ratio || widgetRatio(id);
   const img = new Image();
   if (/^https?:/.test(src)) img.crossOrigin = 'anonymous';
   img.src = src;
@@ -549,7 +554,7 @@ async function openCropper(id) {
   const box = document.createElement('div');
   box.style.cssText = 'display:grid;gap:12px';
   box.innerHTML = `<p class="hint" style="margin:0">사진을 <b>끌어서</b> 옮기고, 아래 막대(또는 휠·두 손가락)로 <b>확대</b>해서 보이고 싶은 부분을 맞춰 주세요.</p>
-    <div class="crop-frame" style="aspect-ratio:${ratio};width:min(100%, ${Math.round(56 * ratio)}vh)"><img alt="" draggable="false"><div class="crop-grid"></div></div>
+    <div class="crop-frame ${opts.round ? 'round' : ''}" style="aspect-ratio:${ratio};width:min(100%, ${Math.round(56 * ratio)}vh)"><img alt="" draggable="false"><div class="crop-grid"></div></div>
     <label class="field"><span>확대</span><input type="range" min="1" max="4" step="0.01" value="1" data-zoom></label>
     <div class="actions" style="margin:0"><button class="btn" data-save>이렇게 보이기</button><button class="btn ghost" data-reset>원래대로 (가운데 맞춤)</button></div>`;
   const frame = $('.crop-frame', box), pic = $('img', frame), zoomIn = $('[data-zoom]', box);
@@ -612,21 +617,71 @@ async function openCropper(id) {
   };
   frame.onpointerup = frame.onpointercancel = (e) => { pts.delete(e.pointerId); pinch = null; last = pts.size ? [...pts.values()][0] : null; };
 
-  $('[data-reset]', box).onclick = () => { delete o.crop; delete o.cropState; z = 1; zoomIn.value = 1; const sc = base(); ox = (W0 - iw * sc) / 2; oy = (H0 - ih * sc) / 2; paint(); redraw(); saveSettings(); toast('가운데 맞춤으로 돌렸어요'); };
+  $('[data-reset]', box).onclick = () => { if (!opts.onSave) { delete o.crop; delete o.cropState; } z = 1; zoomIn.value = 1; const sc = base(); ox = (W0 - iw * sc) / 2; oy = (H0 - ih * sc) / 2; paint(); redraw(); saveSettings(); toast('가운데 맞춤으로 돌렸어요'); };
   $('[data-save]', box).onclick = () => {
     const sc = base() * z;
     const sx = -ox / sc, sy = -oy / sc, sw = W0 / sc, sh = H0 / sc;
-    const outW = Math.round(Math.min(1200, Math.max(400, sw))), outH = Math.round(outW / ratio);
+    const outW = Math.round(Math.min(opts.outMax || 1200, Math.max(opts.outMax ? Math.min(400, opts.outMax) : 400, sw))), outH = Math.round(outW / ratio);
     const c = document.createElement('canvas');
     c.width = outW; c.height = outH;
     c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
-    try { o.crop = c.toDataURL('image/jpeg', 0.88); } catch { return toast('이 사진은 자를 수 없어요 (다른 사이트 사진)'); }
-    o.cropState = { fx: sx / iw, fy: sy / ih, z };
+    let crop;
+    try { crop = c.toDataURL('image/jpeg', 0.88); } catch { return toast('이 사진은 자를 수 없어요 (다른 사이트 사진)'); }
+    const state = { fx: sx / iw, fy: sy / ih, z };
+    if (opts.onSave) { closeSheet(); return opts.onSave(crop, state); }
+    o.crop = crop;
+    o.cropState = state;
     saveSettings(); redraw(); closeSheet();
     toast('보일 부분을 맞췄어요 ✂️');
   };
-  openSheet('✂️ 보일 부분 조정', box);
+  openSheet(opts.title || '✂️ 보일 부분 조정', box);
   requestAnimationFrame(() => requestAnimationFrame(start));
+}
+
+// ───────────── 최애 동그라미: 사진 + 아티스트 이름, ＋로 늘리기 ─────────────
+const favMembers = () => ((S.w.fav ||= {}).members ||= []);
+function openFavCircles() {
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:14px';
+  const draw = () => {
+    const ms = favMembers();
+    box.innerHTML = `<p class="hint" style="margin:0">동그라미를 눌러 <b>최애 사진</b>을 넣고, 아래에 <b>아티스트 이름</b>을 적어 주세요. ＋로 더 늘릴 수 있어요.</p>
+      <div class="fv-edit">${ms.map((m, i) => `<div class="fv-e">
+          <button type="button" class="fv-c big" data-photo="${i}" aria-label="사진 넣기">${m.photo ? `<i style="background-image:url('${esc(m.photo)}')"></i>` : '<span>＋<small>사진</small></span>'}</button>
+          <input data-name="${i}" value="${esc(m.name || '')}" placeholder="아티스트 이름" maxlength="20">
+          <button type="button" class="fv-del" data-del="${i}" aria-label="빼기">✕</button></div>`).join('')}
+        <div class="fv-e"><button type="button" class="fv-c big add" data-add aria-label="최애 추가">＋</button><small>최애 추가</small></div></div>
+      <button class="btn ghost" data-bg>뒤의 큰 사진·글 바꾸기</button>`;
+    $$('[data-photo]', box).forEach((b) => b.onclick = () => openFavMember(Number(b.dataset.photo)));
+    $$('[data-name]', box).forEach((inp) => inp.oninput = () => { favMembers()[inp.dataset.name].name = inp.value.trim(); saveSettings(); redraw(); });
+    $$('[data-del]', box).forEach((b) => b.onclick = () => { favMembers().splice(Number(b.dataset.del), 1); saveSettings(); redraw(); draw(); });
+    $('[data-add]', box).onclick = () => { favMembers().push({ name: '' }); saveSettings(); redraw(); draw(); setTimeout(() => $$('[data-name]', box).at(-1)?.focus(), 50); };
+    $('[data-bg]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('fav'), 250); };
+  };
+  draw();
+  openSheet('💕 내 최애', box);
+}
+// 동그라미 하나: 사진 고르기 → 동그라미에 보일 부분 맞추기
+async function openFavMember(i) {
+  const m = favMembers()[i];
+  if (!m) return;
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.append(await photoPicker(m.src ?? null, (v) => {
+    if (!v) return;
+    const url = window.LocalServer.photoUrl(v);
+    closeSheet();
+    setTimeout(() => openCropper('fav', {
+      src: url, ratio: 1, round: true, outMax: 480, state: m.src === v ? m.cropState : null, title: '⭕ 동그라미에 보일 부분',
+      onSave: (crop, state) => { Object.assign(m, { photo: crop, src: v, cropState: state }); saveSettings(); redraw(); toast(`${m.name || '최애'} 사진을 넣었어요 💕`); setTimeout(openFavCircles, 250); },
+    }), 250);
+  }, 'fav'));
+  const back = document.createElement('button');
+  back.className = 'btn ghost';
+  back.textContent = '← 최애 목록으로';
+  back.onclick = () => { closeSheet(); setTimeout(openFavCircles, 250); };
+  box.append(back);
+  openSheet(`📷 ${m.name || '최애'} 사진 고르기`, box);
 }
 
 async function photoPicker(current, onPick, widgetId) {
@@ -832,6 +887,8 @@ function startNowPolling() {
   pollNow();
 }
 setInterval(updateProgress, 1000);
+let lastDay = new Date().toDateString();
+setInterval(() => { const d = new Date().toDateString(); if (d !== lastDay) { lastDay = d; redraw(); } }, 60e3);
 
 // 지금 화면에 보여줄 재생 정보 (미리듣기 > 음악 앱)
 function currentNow() {
@@ -1804,7 +1861,7 @@ const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!
 const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
 // 다른 창에서 넘어온 일 처리
 window.fandomDesktop?.onAction?.(({ fn, args }) => {
-  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap }[fn];
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember }[fn];
   if (f) f(...(args || []));
 });
 if (IS_WALLPAPER) {
@@ -1821,6 +1878,8 @@ if (IS_WALLPAPER) {
   editWidget = viaOverlay('editWidget');
   editPlaylist = viaOverlay('editPlaylist');
   editFolders = viaOverlay('editFolders');
+  openFavCircles = viaOverlay('openFavCircles');
+  openFavMember = viaOverlay('openFavMember');
   applyWallpaper = viaOverlay('applyWallpaper');
 }
 
