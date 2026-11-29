@@ -125,14 +125,22 @@
         const wide = isWide(ctx.device);
         const maxRows = wide ? 4 : ctx.device === 'ipad' ? 4 : 3;
         const rows = pl.slice(0, maxRows).map((t, i) => {
-          const on = now && ctx.queueIndex === i;
+          const on = now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && now.title === t.title));
           return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${i}"><span class="no">${on ? '♪' : i + 1}</span>
             <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
-            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span></li>`;
+            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span><span class="q-del" data-act="pl-del" data-i="${i}" title="플레이리스트에서 빼기">✕</span></li>`;
         }).join('');
         const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">＋${pl.length - maxRows}곡 더 보기</li>` : '';
         // '많이 들은 순': 들을 때마다 횟수가 올라가고 순서가 바로 바뀌어요
-        const tab = ctx.S.musicTab === 'pl' ? 'pl' : 'top';
+        const tab = ['pl', 'q'].includes(ctx.S.musicTab) ? ctx.S.musicTab : 'top';
+        // 지금 재생목록 이름 + 다음 곡
+        const qu = ctx.queue || { items: [] };
+        const nextT = qu.items[0];
+        const qRows = qu.items.slice(0, maxRows).map((q) => `<li class="q-row ${q.kind === 'up' ? 'q-up' : ''}" data-act="q-play" data-i="${esc(q.key + '|' + q.title)}">
+            <span class="no">${q.kind === 'up' ? '⏭' : '·'}</span><span class="pl-c" style="${q.cover ? `background-image:url('${esc(q.cover)}')` : ''}"></span>
+            <span class="tt">${esc(q.title)}<small>${esc(q.artist)}</small></span>${q.kind === 'up' ? '<span class="q-badge">담은 곡</span>' : ''}
+            <span class="q-del" data-act="q-del" data-i="${esc(q.key + '|' + q.title)}" title="${q.kind === 'pl' ? '플레이리스트에서 빼기' : '다음 곡에서 빼기'}">✕</span></li>`).join('');
+        const qMore = qu.items.length > maxRows ? `<li class="pl-more" data-act="tab-q">＋${qu.items.length - maxRows}곡 더 있어요</li>` : '';
         const top = (ctx.D.playlist || []).filter((t) => t.n).slice(0, maxRows);
         const topRows = top.map((t, i) => {
           const on = now && now.title === t.title;
@@ -151,9 +159,12 @@
             <div class="mp-ctrl"><span data-act="seek-back" class="sk" title="10초 뒤로">↺10</span><span data-act="prev" title="이전 곡">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big" title="재생/멈춤">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next" title="다음 곡">▶▶</span><span data-act="seek-fwd" class="sk" title="10초 앞으로">10↻</span>
               <span class="mp-chips">${now ? '<span data-act="add-now" class="mp-chip" title="다음 곡으로 담기">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 고르기</span></span></div>
           </div>
-          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">나의 플레이리스트 ${pl.length}</span>
+          ${qu.label ? `<div class="q-line" data-act="tab-q"><span class="q-from">${esc(qu.label)}</span><span class="q-next">${nextT ? `다음 곡 <b>${esc(nextT.title)}</b>${nextT.kind === 'up' ? ' <em>담은 곡</em>' : ''}${qu.waiting ? ' · ▶▶를 누르면 나와요' : ''}` : '다음 곡 없음'}</span></div>` : ''}
+          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">나의 플레이리스트 ${pl.length}</span><span class="pl-tab ${tab === 'q' ? 'on' : ''}" data-act="tab-q">⏭ 다음 곡 ${qu.items.length}</span>
             ${tab === 'pl' ? `<span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}` : ''}</div>
-          ${tab === 'top'
+          ${tab === 'q'
+            ? `<ul class="pl">${qRows || `<li class="pl-empty">${qu.label ? '다음 곡이 없어요. ＋ 담기로 다음 곡을 넣어 보세요' : '노래를 틀면 다음에 나올 곡이 여기에 보여요'}</li>`}${qMore}</ul>`
+            : tab === 'top'
             ? `<ul class="pl">${topRows || '<li class="pl-empty">노래를 들으면 많이 들은 순서대로 여기에 쌓여요</li>'}</ul>`
             : `<ul class="pl">${rows || '<li class="pl-empty" data-act="pl-add">＋ 노래를 추가해서 나만의 플레이리스트를 만들어 보세요</li>'}${more}</ul>`}
         </div>`;
@@ -256,7 +267,7 @@
 
   // theme: 자동 추천 배경 {wall, pen, dark, light} — 없으면 기본 배경 목록에서
   // live: 실제 배경화면 모드 — 진짜 기기의 상태바·독이 있으니 가짜 장식은 빼고 위젯만
-  function render(D, S, device, { theme, player, bare, live, noChrome, now, queueIndex = -1, folders } = {}) {
+  function render(D, S, device, { theme, player, bare, live, noChrome, now, queueIndex = -1, folders, queue } = {}) {
     const [wall, pen, dark, light] = theme ? [theme.wall, theme.pen, theme.dark, theme.light] : WALLS[S.wall ?? 0] || WALLS[0];
     const el = document.createElement('div');
     el.className = `desk ${device} ${dark ? 'dark' : ''} ${light ? 'light-wall' : ''} ${live ? 'live' : ''}`;
@@ -264,7 +275,7 @@
     el.style.setProperty('--pen', pen);
     if (bare) return el; // 배경만
     const W = merged(D, S);
-    const ctx = { D, S, device, player, now, queueIndex, folders };
+    const ctx = { D, S, device, player, now, queueIndex, folders, queue };
     el.innerHTML = `${live || noChrome ? '' : chromeFor(device, D)}<div class="grid">${Object.keys(LAYOUT[device]).map((id) => widget(id, W, ctx)).join('')}</div>`;
     return el;
   }

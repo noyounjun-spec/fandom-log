@@ -209,11 +209,14 @@ function redraw() { if (view === 'live') drawLive(); else if (view === 'recap') 
 function setDevice(d) { device = d; S.device = d; drawRecap(); saveSettings(); }
 $$('#group-seg button').forEach((b) => b.onclick = () => setDevice(GROUPS[b.dataset.g].includes(device) ? device : GROUPS[b.dataset.g][0]));
 
-let pushTimer;
+let pushTimer, bcTimer;
 function saveSettings() {
   desktopChanged();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => api(`/api/recap/${R.year}`, { method: 'PUT', json: S }).catch((e) => toast(e.message)), 200);
+  // 다른 창·탭도 같은 꾸미기로 (한 창에서 뺀 곡이 다른 창 저장 때문에 되살아나지 않게)
+  clearTimeout(bcTimer);
+  bcTimer = setTimeout(() => pbSend({ t: 'settings', s: JSON.parse(JSON.stringify(S)) }), 80);
   if (toWall()) {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => window.fandomDesktop.sendAction(soundTarget(), { fn: 'applySettings', args: [JSON.parse(JSON.stringify(S))] }), 60);
@@ -455,7 +458,7 @@ function playChosen() {
   return playAt([{ title: W.song.title, artist: W.song.sub, cover: W.song.cover, preview: W.song.preview }, ...songList().slice(1)], 0, 'song');
 }
 // 바탕화면 위젯 버튼 (재생·플레이리스트·폴더 등)
-const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffle', 'track', 'add-now', 'seek-back', 'seek-fwd', 'top-play'];
+const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffle', 'track', 'add-now', 'seek-back', 'seek-fwd', 'top-play', 'q-del', 'q-play', 'pl-del'];
 const DESKTOP_SOURCES = ['spotify-app', 'browser', 'melon', 'app'];
 // 지금 나오는 곡을 sec초 이동 (유튜브·미리듣기·다른 앱 모두)
 async function seekBy(sec) {
@@ -493,9 +496,11 @@ function handleAct(a, i) {
     return;
   }
   // 다른 창·탭에서 나오는 곡 → 그 창에게 조작 부탁
-  if (!localNow() && remoteNow() && ['toggle', 'prev', 'next', 'seek-back', 'seek-fwd'].includes(a)) return pbSend({ t: 'ctl', a, i });
+  if (!localNow() && remoteNow() && ['toggle', 'prev', 'next', 'seek-back', 'seek-fwd', 'q-del', 'q-play', 'pl-del'].includes(a)) return pbSend({ t: 'ctl', a, i });
+  if (a === 'q-del') return queueRemove(i);
+  if (a === 'q-play') return queuePlay(i);
   if (a === 'next' && UPNEXT.length) return playUpNext();
-  if (a === 'tab-top' || a === 'tab-pl') { S.musicTab = a === 'tab-pl' ? 'pl' : 'top'; saveSettings(); return redraw(); }
+  if (a === 'tab-top' || a === 'tab-pl' || a === 'tab-q') { S.musicTab = { 'tab-pl': 'pl', 'tab-q': 'q' }[a] || 'top'; saveSettings(); return redraw(); }
 
   if (a === 'fav-member') return openFavMember(Number(i));
   if (a === 'fav-add') { favMembers().push({ name: '' }); saveSettings(); redraw(); return openFavCircles(); }
@@ -508,6 +513,14 @@ function handleAct(a, i) {
   if (a === 'pl-play') { pauseOtherApp(); return playQueueAt(Number(i)); }
   if (a === 'pl-add') return openSongChooser('', { mode: 'add' });
   if (a === 'pl-edit') return editPlaylist();
+  if (a === 'pl-del') {
+    const pl = playlist(), k = Number(i), t = pl[k];
+    if (!t) return;
+    pl.splice(k, 1);
+    if (Q.on && k < Q.i) Q.i--;
+    saveSettings(); redraw(); pbState(true);
+    return toast(`'${t.title}'을(를) 플레이리스트에서 뺐어요`);
+  }
   if (a === 'add-now') return openSongChooser('', { mode: 'next' });
   if (a === 'folder') return openFolderAt(Number(i));
   if (a === 'folder-add') return addFolder();
@@ -1068,7 +1081,7 @@ function renderScreen(dev, opts = {}) {
   // 노래가 나오는 중이면 배경을 그 곡 앨범 커버를 흐리게 한 색으로 (커버가 없으면 곡마다 다른 색)
   const theme = (now?.cover && artTheme(now.cover)) || (now?.title && !now.cover && songColorTheme(now.title)) || currentTheme();
   const base = Recap.WALLS[S.wall ?? 0] || Recap.WALLS[0];
-  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: deskWidgetData() }), theme: theme || { wall: base[0], dark: base[2] } };
+  return { el: Recap.render(R, S, dev, { ...opts, theme, now, player: P.now ? P : null, queueIndex: queueIndexNow(), folders: deskWidgetData(), queue: queueInfo() }), theme: theme || { wall: base[0], dark: base[2] } };
 }
 
 // ───────────── 유튜브 재생 (유튜브·유튜브 뮤직 링크는 전곡 재생) ─────────────
@@ -1168,7 +1181,7 @@ function pbState() {
   const n = localNow() ? currentNow() : null;
   if (!n && !pbLast) return;
   pbLast = n ? 'x' : '';
-  pbSend({ t: 'state', now: n && { title: n.title, artist: n.artist, cover: n.cover, playing: !!n.playing, progress: n.progress || 0, duration: n.duration || 0, source: n.source, canControl: true } });
+  pbSend({ t: 'state', now: n && { title: n.title, artist: n.artist, cover: n.cover, playing: !!n.playing, progress: n.progress || 0, duration: n.duration || 0, source: n.source, canControl: true, queue: queueInfo() } });
 }
 if (PB) PB.onmessage = ({ data: m }) => {
   if (!m || m.from === WID) return;
@@ -1177,11 +1190,12 @@ if (PB) PB.onmessage = ({ data: m }) => {
     if (YTP.track) ytStop();
     pbLast = '';
   } else if (m.t === 'state') {
-    const sig = (x) => x ? `${x.title}|${x.playing}|${x.cover}` : '';
+    const sig = (x) => x ? `${x.title}|${x.playing}|${x.cover}|${x.queue?.label}|${(x.queue?.items || []).map((q) => q.key + q.title).join(',')}` : '';
     const before = sig(REMOTE_NOW);
     REMOTE_NOW = m.now ? { ...m.now, at: Date.now() } : null;
     if (before !== sig(REMOTE_NOW)) redraw(); else updateProgress();
   } else if (m.t === 'ctl' && localNow()) handleAct(m.a, m.i);
+  else if (m.t === 'settings' && m.s && R) { clearTimeout(saveTimer); applySettings(m.s); }
 };
 setInterval(pbState, 1000);
 let remoteWasOn = false;
@@ -1204,6 +1218,7 @@ function queueNext(t) {
   const n = currentNow();
   if (!n?.playing && !localNow()) { toast(`▶ '${t.title}' 틀어요`); return startTrack(t); }
   UPNEXT.push(t);
+  redraw(); pbState();
   toast(localNow() ? `⏭ '${t.title}'을(를) 다음 곡으로 담았어요` : `⏭ '${t.title}' 담았어요. ▶▶를 누르면 나와요`);
 }
 function playUpNext() {
@@ -1227,7 +1242,12 @@ function pauseOtherApp() {
 function startTrack(t) {
   if (t.youtube) return ytPlay(t);
   if (YTP.track) ytStop();
-  if (t.preview || t.title) playAt([{ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link }], 0, 'song');
+  if (!t.title) return;
+  const one = { title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link };
+  const list = topList();
+  let k = list.findIndex((x) => x.title === one.title);
+  if (k < 0) { list.unshift(one); k = 0; } else list[k] = { ...list[k], ...Object.fromEntries(Object.entries(one).filter(([, v]) => v)) };
+  playAt(list, k, 'song');
 }
 
 // 링크·공유 글로 곡 찾기
@@ -1261,7 +1281,7 @@ function openFancam() {
 // ═════════════ 나의 플레이리스트 (큰 음악 위젯) ═════════════
 // 노래를 담아 두고 위젯에서 바로 재생. 유튜브 링크는 전곡, 나머지는 30초 미리듣기.
 // 재생할 때마다 횟수를 세고, '많이 들은 아티스트'에도 반영돼요.
-const Q = { list: null, i: -1 };
+const Q = { on: false, i: -1 }; // 나의 플레이리스트를 트는 중인지, 몇 번째인지
 const playlist = () => (S.playlist ||= []);
 const sameTrack = (a, b) => a && b && a.title === b.title && (a.artist || '') === (b.artist || '');
 function addToPlaylist(t) {
@@ -1275,17 +1295,69 @@ function addToPlaylist(t) {
 function playQueueAt(i) {
   const pl = playlist();
   if (!pl.length) return openSongChooser('', { mode: 'add' });
-  Q.list = pl; Q.i = (i + pl.length) % pl.length;
+  Q.on = true; Q.i = (i + pl.length) % pl.length;
   const t = pl[Q.i];
   t.plays = (t.plays || 0) + 1;
   saveSettings();
   if (t.youtube) ytPlay(t);
   else playAt([{ ...t }], 0, 'queue');
 }
-function queueStep(d) { if (Q.list) playQueueAt(Q.i + d); }
+function queueStep(d) { if (Q.on) playQueueAt(Q.i + d); }
 function queueIndexNow() {
-  const n = currentNow();
-  return Q.list && n && Q.list[Q.i] && n.title === Q.list[Q.i].title ? Q.i : -1;
+  const n = currentNow(), pl = playlist();
+  return Q.on && n && pl[Q.i] && n.title === pl[Q.i].title ? Q.i : -1;
+}
+
+// ───────────── 지금 재생목록 · 다음 곡 (구별해서 보여 주고, 빼기) ─────────────
+const FROM_LABEL = { top: '🔥 많이 들은 순', song: '🎵 고른 곡 → 많이 들은 순', album: '💿 앨범', queue: '📃 나의 플레이리스트' };
+function queueLabel() {
+  if (queueIndexNow() >= 0) return FROM_LABEL.queue;
+  if (P.now) return FROM_LABEL[P.from] || '지금 재생';
+  if (YTP.track) return '▶ 유튜브';
+  if (EXT) return EXT.source?.startsWith('spotify') ? '🎧 Spotify' : '🎧 다른 앱';
+  return null;
+}
+// 다음에 나올 곡들 (순서 그대로): 담은 곡 → 지금 목록의 나머지
+function upcoming() {
+  const out = UPNEXT.map((t, k) => ({ t, key: `u${k}`, kind: 'up' }));
+  const qi = queueIndexNow();
+  if (qi >= 0) {
+    const pl = playlist();
+    for (let s = 1; s < pl.length; s++) { const j = (qi + s) % pl.length; out.push({ t: pl[j], key: `q${j}`, kind: 'pl' }); }
+  } else if (P.now && P.list.length > 1) {
+    for (let s = 1; s < P.list.length; s++) { const j = (P.i + s) % P.list.length; out.push({ t: P.list[j], key: `p${j}`, kind: 'ctx' }); }
+  }
+  return out.slice(0, 30);
+}
+function queueInfo() {
+  if (!localNow()) { const r = remoteNow(); if (r?.queue) return r.queue; }
+  const items = upcoming().map(({ t, key, kind }) => ({ title: t.title, artist: t.artist || '', cover: t.cover || null, key, kind }));
+  return { label: queueLabel(), items, waiting: !localNow() && !!EXT && UPNEXT.length > 0 };
+}
+// key = "u0|제목" 처럼 제목까지 맞는지 확인 (다른 창에서 누르는 사이에 목록이 바뀌어도 엉뚱한 곡을 빼지 않게)
+function findQueueItem(key) {
+  const [k, ...rest] = String(key).split('|');
+  const title = rest.join('|');
+  const it = upcoming().find((x) => x.key === k);
+  return it && it.t.title === title ? it : null;
+}
+function queueRemove(key) {
+  const it = findQueueItem(key);
+  if (!it) return redraw();
+  const j = Number(it.key.slice(1));
+  if (it.kind === 'up') UPNEXT.splice(j, 1);
+  else if (it.kind === 'pl') { playlist().splice(j, 1); if (j < Q.i) Q.i--; saveSettings(); }
+  else { P.list = P.list.slice(); P.list.splice(j, 1); if (j < P.i) P.i--; }
+  toast(it.kind === 'pl' ? `'${it.t.title}'을(를) 플레이리스트에서 뺐어요` : `'${it.t.title}'을(를) 다음 곡에서 뺐어요`);
+  redraw(); pbState(true);
+}
+function queuePlay(key) {
+  const it = findQueueItem(key);
+  if (!it) return redraw();
+  const j = Number(it.key.slice(1));
+  if (it.kind === 'up') { const [t] = UPNEXT.splice(j, 1); UPNEXT.unshift(t); return playUpNext(); }
+  if (it.kind === 'pl') return playQueueAt(j);
+  return playAt(P.list, j, P.from);
 }
 
 // 들은 기록 남기기 → '많이 들은 아티스트'·기록 수 업데이트
