@@ -387,6 +387,7 @@ async function playAt(list, i, from, opt = {}) {
     P.ext = null; // 이 곡은 미리듣기로
   }
   P.engine = 'preview'; P.ext = null;
+  if (!opt.engine && eng === 'preview') setTimeout(() => askYoutubeKey(), 1200); // 바탕화면 창이면 꾸미기 창에서 물어봐요
   for (let tries = 0; tries < list.length; tries++, i = (i + 1) % list.length) {
     const t = list[i];
     if (!t.preview) {
@@ -1245,8 +1246,9 @@ function playEngine() {
   const pref = PLAY_PREF();
   if (pref === 'preview') return 'preview';
   if (pref === 'youtube') return ytKey() ? 'youtube' : 'preview';
-  if (canSpotifyApp()) return 'spotify';
-  return ytKey() ? 'youtube' : 'preview';
+  if (pref === 'spotify' && canSpotifyApp()) return 'spotify';
+  if (ytKey()) return 'youtube';
+  return canSpotifyApp() ? 'spotify' : 'preview';
 }
 const ENGINE_NAME = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
 let spWatch = { title: '', at: 0, seen: false, adv: '' };
@@ -1255,10 +1257,10 @@ async function playOnSpotify(t) {
   spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
   const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
   if (r?.ok) { setTimeout(pollNow, 300); return true; }
-  if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; }
   if (r?.noApp) spFailed = true; // Spotify 앱이 없으면 이번에는 YouTube·미리듣기로
-  toast(`${r?.error || 'Spotify에서 틀지 못했어요'} · ${ytKey() && !spFailed ? '' : '미리듣기로 들려 드려요'}`.replace(/ · $/, ''));
-  if (spFailed && ytKey()) return playOnYouTube(t);
+  if (ytKey()) { P.engine = 'youtube'; if (await playOnYouTube(t)) return true; } // Spotify가 자동으로 못 틀면 YouTube로 끝까지
+  if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; }
+  toast(`${r?.error || 'Spotify에서 틀지 못했어요'} · 미리듣기로 들려 드려요`);
   return false;
 }
 const tnorm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -1318,7 +1320,44 @@ async function playOnYouTube(t) {
   if (!t.cover) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.cover = m.cover; } catch {} }
   P.engine = 'youtube';
   await ytPlay({ title: t.title, artist: t.artist, cover: t.cover, youtube: id, link: `https://www.youtube.com/watch?v=${id}`, ctx: true });
+  // 브라우저가 소리 나는 자동 재생을 막으면(주로 휴대폰): 영상 창을 키우고 ▶를 한 번 눌러 달라고
+  setTimeout(() => {
+    if (YTP.track?.youtube === id && !YTP.playing) { YTP.big = true; $('#yt-holder').classList.add('big'); toast('영상 창의 ▶를 한 번 눌러 주세요 (브라우저가 자동 재생을 막았어요)'); }
+  }, 3500);
   return true;
+}
+// 전곡 재생을 할 수 없을 때(키 없음) 한 번 물어보기: 그 자리에서 키를 넣으면 바로 전곡으로
+let askedKey = false;
+function replayFull() {
+  const tgt = soundTarget();
+  if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'replayFull', args: [] });
+  if (ctxOn()) playAt(P.list, P.i, P.from);
+}
+function askYoutubeKey() {
+  if (askedKey || ytKey() || PLAY_PREF() === 'preview') return;
+  try { if (Number(localStorage.getItem('yt-ask-later') || 0) > Date.now()) return; } catch {}
+  askedKey = true;
+  const box = document.createElement('div');
+  box.style.cssText = 'display:grid;gap:12px';
+  box.innerHTML = `<p class="hint" style="margin:0">지금은 <b>30초 미리듣기</b>로 나오고 있어요. YouTube API 키를 한 번만 넣으면 <b>이 기기에서는 노래가 끝까지</b> 나와요. 키는 이 기기에만 저장돼요.</p>
+    <div class="copy-row"><input type="password" data-k placeholder="AIza로 시작하는 키" autocomplete="off" spellcheck="false"><button class="btn small" data-ok>저장</button></div>
+    <p class="hint" data-st style="margin:0"></p>
+    <button class="btn ghost" data-how>키 받는 법 보기</button><button class="btn ghost" data-later>다음에</button>`;
+  $('[data-ok]', box).onclick = async () => {
+    const v = $('[data-k]', box).value.trim(), st = $('[data-st]', box);
+    if (!v) return;
+    st.textContent = '확인하는 중…';
+    try {
+      const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${new URLSearchParams({ part: 'id', type: 'video', maxResults: '1', q: 'fromis_9', key: v })}`);
+      if (!r.ok && (await r.json().catch(() => ({}))).error?.errors?.[0]?.reason !== 'quotaExceeded') { st.textContent = '키가 맞지 않아요. 다시 복사해 주세요'; return; }
+      localStorage.setItem('yt-key', v); ytQuotaUntil = 0;
+      closeSheet(); toast('이제 노래가 끝까지 나와요');
+      replayFull(); // 지금 곡을 전곡으로 다시
+    } catch { st.textContent = '인터넷 연결을 확인해 주세요'; }
+  };
+  $('[data-how]', box).onclick = () => { closeSheet(); go('settings'); setTimeout(() => { $('#play-panel details')?.setAttribute('open', ''); $('#play-panel')?.scrollIntoView({ behavior: 'smooth' }); }, 300); };
+  $('[data-later]', box).onclick = () => { try { localStorage.setItem('yt-ask-later', String(Date.now() + 3 * 864e5)); } catch {} closeSheet(); };
+  openSheet('노래를 끝까지 들으려면', box);
 }
 
 // ───────────── 한 번에 한 곡만 ─────────────
@@ -2580,7 +2619,7 @@ const IS_WALLPAPER = new URLSearchParams(location.search).has('wallpaper') && !!
 const LIVE_WALL = () => !!DESKTOP?.wallpaper; // 지금 살아있는 바탕화면이 켜져 있나
 // 다른 창에서 넘어온 일 처리
 window.fandomDesktop?.onAction?.(({ fn, args }) => {
-  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings, startTrack, queueNext, playAt, ytPlay, pbClaimed, playTopTrack, startRadio, openPlaylists }[fn];
+  const f = { picked, openSongChooser, editWidget, editPlaylist, editFolders, applyWallpaper, handleAct, loadRecap, openFavCircles, openFavMember, editLabel, openSchedule, openOffAdd, applySettings, startTrack, queueNext, playAt, ytPlay, pbClaimed, playTopTrack, startRadio, openPlaylists, askYoutubeKey, replayFull }[fn];
   if (f) f(...(args || []));
 });
 if (IS_WALLPAPER) {
@@ -2597,6 +2636,7 @@ if (IS_WALLPAPER) {
   editWidget = viaOverlay('editWidget');
   editPlaylist = viaOverlay('editPlaylist');
   openPlaylists = viaOverlay('openPlaylists');
+  askYoutubeKey = viaOverlay('askYoutubeKey');
   editFolders = viaOverlay('editFolders');
   openFavCircles = viaOverlay('openFavCircles');
   openFavMember = viaOverlay('openFavMember');
