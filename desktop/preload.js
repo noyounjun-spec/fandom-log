@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('fandomDesktop', {
   // 이 노트북의 Spotify 앱 (무료 계정도 OK)
   spotifyNow: () => ipcRenderer.invoke('desk:spotify-now'),
   spotifyControl: (action, sec) => ipcRenderer.invoke('desk:spotify-control', action, sec),
+  spotifyPlay: (track) => ipcRenderer.invoke('desk:spotify-play', track), // 이 곡을 Spotify 앱에서 전곡으로
   // 내 폴더
   folders: () => ipcRenderer.invoke('desk:folders'),
   openFolder: (p) => ipcRenderer.invoke('desk:open-folder', p),

@@ -890,3 +890,7 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .np-prog i { background: #1db954; }
 .np-bar .np-full { font-size: 12px; font-weight: 600; background: none; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 999px; padding: 6px 11px; }
 .w-music.sp .pl li.playing .tt { color: var(--g-ink); font-weight: 700; }
+
+.seg-tabs.four { grid-template-columns: repeat(4, 1fr); }
+.seg-tabs button:disabled { opacity: .35; cursor: default; }
+.seg-tabs button { font-size: 13px; }

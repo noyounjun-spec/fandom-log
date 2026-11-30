@@ -96,6 +96,65 @@ async function spotifyControl(action, sec = 0) {
   return { ok: true };
 }
 
+// ───────────── Spotify 앱으로 전곡 재생 (무료 계정 OK, 광고 포함) ─────────────
+// 1) 곡 이름 → Apple Music 링크(iTunes 검색) → song.link로 Spotify 곡 주소(spotify:track:…) 찾기
+// 2) 이 노트북의 Spotify 앱에게 그 곡을 틀라고 하기 (Mac: AppleScript / Windows: 주소 열기 / Linux: playerctl)
+const spUri = new Map();
+const nrm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function getJson(url) { try { const r = await net.fetch(url); return r.ok ? await r.json() : null; } catch { return null; } }
+async function spotifyUriFor(t) {
+  const key = `${nrm(t.title)}|${nrm(t.artist)}`;
+  if (spUri.has(key)) return spUri.get(key);
+  let apple = /(music|itunes)\.apple\.com/.test(t.link || '') ? t.link : null;
+  for (const c of apple ? [] : ['US', 'JP', 'KR']) {
+    const r = await getJson(`https://itunes.apple.com/search?${new URLSearchParams({ term: `${t.title} ${t.artist || ''}`.trim(), entity: 'song', limit: '8', country: c })}`);
+    const list = r?.results || [];
+    const hit = list.find((x) => nrm(x.trackName) === nrm(t.title)) || list.find((x) => nrm(x.trackName).includes(nrm(t.title)));
+    if (hit?.trackViewUrl) { apple = hit.trackViewUrl; break; }
+  }
+  let uri = null;
+  if (apple) {
+    const r = await getJson(`https://api.song.link/v1-alpha.1/links?${new URLSearchParams({ url: apple, userCountry: 'KR' })}`);
+    const sp = r?.linksByPlatform?.spotify;
+    const m = `${sp?.nativeAppUriDesktop || ''} ${sp?.url || ''}`.match(/track[:/]([A-Za-z0-9]{22})/);
+    if (m) uri = `spotify:track:${m[1]}`;
+  }
+  if (uri || apple) spUri.set(key, uri); // 인터넷이 잠깐 끊긴 건 다음에 다시
+  wlog(`Spotify 곡 찾기: ${t.title} / ${t.artist} → ${uri || '못 찾음'}`);
+  return uri;
+}
+async function spotifyIsPlaying(title) {
+  spCache.at = 0;
+  const n = await spotifyNowCached().catch(() => null);
+  const a = nrm(n?.title), b = nrm(title);
+  return !!(n?.playing && a && b && (a.includes(b.slice(0, 10)) || b.includes(a.slice(0, 10))));
+}
+async function spotifyPlayTrack(t) {
+  if (!t?.title) return { ok: false };
+  const uri = await spotifyUriFor(t);
+  if (!uri) return { ok: false, error: 'Spotify에서 이 곡을 찾지 못했어요' };
+  if (process.platform === 'darwin') {
+    await runCmd('osascript', ['-e', `tell application "Spotify" to play track "${uri}"`]);
+    for (let k = 0; k < 6; k++) { await wait(700); if (await spotifyIsPlaying(t.title)) return { ok: true, uri }; }
+    return { ok: false, error: 'Spotify 앱을 열지 못했어요 (Spotify가 깔려 있나요?)', noApp: true };
+  }
+  if (process.platform === 'win32') {
+    // Windows Spotify는 주소를 열면 곡 화면만 보여 줄 때가 있어서, 바로 재생되는 형태를 차례로 시도해요
+    const tries = [`${uri}#0:00`, `${uri}:play`, uri];
+    for (let k = 0; k < tries.length; k++) {
+      try { await shell.openExternal(tries[k]); } catch (e) { wlog(`Spotify 열기 실패: ${e.message}`); return { ok: false, error: 'Spotify 앱이 없어요', noApp: true }; }
+      for (let w = 0; w < (k === 0 ? 7 : 4); w++) { await wait(700); if (await spotifyIsPlaying(t.title)) { wlog(`Spotify 재생 성공 (${k + 1}번째 방법)`); return { ok: true, uri }; } }
+    }
+    wlog('Spotify: 곡은 열었지만 자동 재생은 안 됨');
+    return { ok: false, opened: true, uri, error: 'Spotify에서 곡을 열었어요. Spotify에서 ▶를 눌러 주세요' };
+  }
+  await runCmd('playerctl', ['-p', 'spotify', 'open', uri]);
+  for (let k = 0; k < 5; k++) { await wait(600); if (await spotifyIsPlaying(t.title)) return { ok: true, uri }; }
+  return { ok: false, error: 'Spotify 앱을 열지 못했어요', noApp: true };
+}
+ipcMain.handle('desk:spotify-play', (e, t) => (fromUs(e) ? spotifyPlayTrack({ title: String(t?.title || ''), artist: String(t?.artist || ''), link: String(t?.link || '') }) : { ok: false }));
+
 // ───────────── 내 폴더 ─────────────
 const fs = require('fs');
 const FOLDER_NAMES = [['desktop', '바탕화면'], ['downloads', '다운로드'], ['documents', '문서'], ['pictures', '사진'], ['music', '음악'], ['videos', '동영상']];
