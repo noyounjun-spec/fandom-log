@@ -110,15 +110,15 @@
       }
 
       case 'album': {
-        // 큰 음악 위젯: 위는 지금 재생 중(없으면 '올해의 노래'), 아래는 내가 만드는 플레이리스트
+        // 음악 플레이어 (스트리밍 앱처럼): 지금 재생 중 + 많이 들은 곡 / 재생목록 / 대기열
         const now = ctx.now;
-        const SRC = { spotify: 'Spotify에서 재생 중', 'spotify-app': 'Spotify에서 재생 중', lastfm: 'Spotify·Last.fm에서 듣는 중', preview: '미리듣기 재생 중', youtube: 'YouTube에서 재생 중',
-          browser: '브라우저에서 재생 중', melon: '멜론에서 재생 중', app: '지금 재생 중' };
-        const song = W.song?.title ? W.song : W.album; // 고른 '올해의 노래', 없으면 많이 들은 앨범
+        const SRC = { spotify: 'Spotify에서 재생 중', 'spotify-app': 'Spotify에서 재생 중', lastfm: 'Spotify에서 재생 중', youtube: 'YouTube', browser: '브라우저에서 재생 중', melon: '멜론에서 재생 중', app: '다른 앱에서 재생 중' };
+        const song = W.song?.title ? W.song : W.album;
         const cimg = now ? imgUrl({ cover: now.cover }) : imgUrl(song);
-        const name = now ? now.title : (song?.title || '올해의 노래를 골라 보세요');
-        const artist = now ? now.artist : (song?.sub || '');
-        const kicker = now ? (SRC[now.source] || '지금 재생 중') : (W.song?.title ? '올해의 노래' : (W.album?.title ? '많이 들은 앨범' : '올해의 노래'));
+        const name = now ? now.title : (song?.title || '들을 노래를 골라 보세요');
+        const artist = now ? now.artist : (song?.sub || '검색하거나 재생목록에서 골라요');
+        const qu = ctx.queue || { items: [] };
+        const kicker = now ? (now.source === 'preview' && qu.label ? qu.label : SRC[now.source] || qu.label || '재생 중') : (W.song?.title ? '올해의 노래' : '');
         const fmt = (ms) => { const x = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(x / 60)}:${two(x % 60)}`; };
         const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
         const pls = ctx.S.playlists || [];
@@ -126,49 +126,51 @@
         const pl = act.tracks || [];
         const wide = isWide(ctx.device);
         const maxRows = wide ? 4 : ctx.device === 'ipad' ? 4 : 3;
-        const rows = pl.slice(0, maxRows).map((t, i) => {
-          const on = now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && now.title === t.title));
-          return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${esc(act.id)}:${i}"><span class="no">${on ? '♪' : i + 1}</span>
-            <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
-            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span><span class="q-del" data-act="pl-del" data-i="${esc(act.id)}:${i}" title="이 재생목록에서 빼기">✕</span></li>`;
-        }).join('');
-        const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">＋${pl.length - maxRows}곡 더 보기</li>` : '';
-        // '많이 들은 순': 들을 때마다 횟수가 올라가고 순서가 바로 바뀌어요
         const tab = ['pl', 'q'].includes(ctx.S.musicTab) ? ctx.S.musicTab : 'top';
-        // 지금 재생목록 이름 + 다음 곡
-        const qu = ctx.queue || { items: [] };
         const nextT = qu.items[0];
-        const qRows = qu.items.slice(0, maxRows).map((q) => `<li class="q-row ${q.kind === 'up' ? 'q-up' : ''}" data-act="q-play" data-i="${esc(q.key + '|' + q.title)}">
-            <span class="no">${q.kind === 'up' ? '⏭' : '·'}</span><span class="pl-c" style="${q.cover ? `background-image:url('${esc(q.cover)}')` : ''}"></span>
-            <span class="tt">${esc(q.title)}<small>${esc(q.artist)}</small></span>${q.kind === 'up' ? '<span class="q-badge">담은 곡</span>' : ''}
-            <span class="q-del" data-act="q-del" data-i="${esc(q.key + '|' + q.title)}" title="${q.kind === 'pl' ? '플레이리스트에서 빼기' : '다음 곡에서 빼기'}">✕</span></li>`).join('');
-        const qMore = qu.items.length > maxRows ? `<li class="pl-more" data-act="tab-q">＋${qu.items.length - maxRows}곡 더 있어요</li>` : '';
-        const top = (ctx.D.playlist || []).filter((t) => t.n).slice(0, maxRows);
-        const topRows = top.map((t, i) => {
-          const on = now && now.title === t.title;
-          return `<li class="${on ? 'playing' : ''}" data-act="top-play" data-i="${i}"><span class="no rk-no">${on ? '♪' : i + 1}</span>
+        // 한 줄: 번호(재생 중이면 움직이는 막대) · 커버 · 제목/가수 · 오른쪽
+        const row = ({ act: a, i, t, on, right = '', del = '' }) => `<li class="sp-row ${on ? 'playing' : ''}" data-act="${a}" data-i="${esc(i)}">
+            <span class="no">${on ? '<span class="eq"><i></i><i></i><i></i></span>' : ''}<b>${typeof right === 'number' ? '' : ''}</b></span>
             <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
-            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.n}회</span></li>`;
-        }).join('');
-        return `<div class="w w-album w-music ${now ? 'is-playing' : ''}" data-w="album" ${area}>
+            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span>${right}${del}</li>`;
+        const numbered = (html, n) => html.replace('<b></b>', `<b>${n}</b>`);
+        const delBtn = (a, i, title) => `<span class="q-del" data-act="${a}" data-i="${esc(i)}" title="${title}">${ICON.x}</span>`;
+        const rows = pl.slice(0, maxRows).map((t, i) => numbered(row({ act: 'pl-play', i: `${act.id}:${i}`, t, on: now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && now.title === t.title)), del: delBtn('pl-del', `${act.id}:${i}`, '이 재생목록에서 빼기') }), i + 1)).join('');
+        const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">${pl.length - maxRows}곡 더 보기</li>` : '';
+        const qRows = qu.items.slice(0, maxRows).map((q) => numbered(row({ act: 'q-play', i: `${q.key}|${q.title}`, t: q, on: false, del: delBtn('q-del', `${q.key}|${q.title}`, '대기열에서 빼기') }).replace('sp-row', 'sp-row q-row'), '')).join('');
+        const qMore = qu.items.length > maxRows ? `<li class="pl-more" data-act="tab-q">${qu.items.length - maxRows}곡 더</li>` : '';
+        const top = (ctx.D.playlist || []).filter((t) => t.n).slice(0, maxRows);
+        const topRows = top.map((t, i) => numbered(row({ act: 'top-play', i, t, on: now && now.title === t.title, right: `<span class="n">${t.n}회</span>` }), i + 1)).join('');
+        const chip = (k, label) => `<span class="pl-tab sp-chip ${tab === k ? 'on' : ''}" data-act="tab-${k}">${label}</span>`;
+        return `<div class="w w-album w-music sp ${now ? 'is-playing' : ''}" data-w="album" ${area}>
           <div class="mu-head">
-            <div class="cover mu-cover" data-act="pick">${bg(cimg)}</div>
-            <div class="mu-info">${wide ? '<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>' : ''}
-              <div class="al-kick">${esc(kicker)}</div><div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div></div>
+            <div class="cover mu-cover" data-act="pick" title="노래 고르기">${bg(cimg)}</div>
+            <div class="mu-info">
+              ${kicker ? `<div class="al-kick">${esc(kicker)}</div>` : ''}<div class="al-name">${esc(name)}</div><div class="al-art">${esc(artist)}</div>
+              ${now && nextT ? `<div class="q-line" data-act="tab-q"><span class="q-from">다음</span><span class="q-next">${esc(nextT.title)}<small> · ${esc(nextT.artist || '')}</small></span></div>` : ''}
+            </div>
+            <div class="mu-side">
+              ${now ? `<span data-act="add-now" class="sp-ico" title="재생목록에 추가">${ICON.plus}</span>` : ''}
+              <span data-act="pick" class="sp-ico mp-pick" title="노래 검색">${ICON.search}</span>
+            </div>
           </div>
           <div class="mp">
-            <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now?.duration || 0) - (now?.progress || 0))}</span></div>
-            <div class="mp-ctrl"><span data-act="seek-back" class="sk" title="10초 뒤로">↺10</span><span data-act="prev" title="이전 곡">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big" title="재생/멈춤">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next" title="다음 곡">▶▶</span><span data-act="seek-fwd" class="sk" title="10초 앞으로">10↻</span>
-              <span class="mp-chips">${now ? '<span data-act="add-now" class="mp-chip" title="재생목록에 담기">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 고르기</span></span></div>
+            <div class="mp-ctrl">
+              <span data-act="seek-back" class="sk" title="10초 뒤로">${ICON.back10}</span>
+              <span data-act="prev" title="이전">${ICON.prev}</span>
+              <span data-act="${now ? 'toggle' : 'song'}" class="big" title="${now?.playing ? '일시정지' : '재생'}">${now?.playing ? ICON.pause : ICON.play}</span>
+              <span data-act="next" title="다음">${ICON.next}</span>
+              <span data-act="seek-fwd" class="sk" title="10초 앞으로">${ICON.fwd10}</span>
+            </div>
+            <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-total>${fmt(now?.duration)}</span></div>
           </div>
-          ${qu.label ? `<div class="q-line" data-act="tab-q"><span class="q-from">${esc(qu.label)}</span><span class="q-next">${nextT ? `다음 곡 <b>${esc(nextT.title)}</b>${nextT.kind === 'up' ? ' <em>담은 곡</em>' : ''}${qu.waiting ? ' · ▶▶를 누르면 나와요' : ''}` : '다음 곡 없음'}</span></div>` : ''}
-          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">📃 ${esc(act.name)} ${pl.length}</span><span class="pl-tab ${tab === 'q' ? 'on' : ''}" data-act="tab-q">⏭ 다음 곡 ${qu.items.length}</span>
-            ${tab === 'pl' ? `<span data-act="pl-lists" class="mp-chip" title="재생목록 고르기·만들기">재생목록 ${pls.length || 1} ▾</span><span data-act="pl-add" data-i="${esc(act.id)}" class="mp-chip">＋ 추가</span>` : ''}</div>
+          <div class="pl-head">${chip('top', '많이 들은 곡')}${chip('pl', esc(act.name))}${chip('q', `대기열${qu.items.length ? ` ${qu.items.length}` : ''}`)}
+            ${tab === 'pl' ? `<span class="pl-tools"><span data-act="pl-lists" class="sp-ico sm" title="내 재생목록">${ICON.lib}</span><span data-act="pl-add" data-i="${esc(act.id)}" class="sp-ico sm" title="이 재생목록에 노래 추가">${ICON.plus}</span></span>` : ''}</div>
           ${tab === 'q'
-            ? `<ul class="pl">${qRows || `<li class="pl-empty">${qu.label ? '다음 곡이 없어요. ＋ 담기로 다음 곡을 넣어 보세요' : '노래를 틀면 다음에 나올 곡이 여기에 보여요'}</li>`}${qMore}</ul>`
+            ? `${qu.label && now ? `<div class="sp-sub">이어서 재생 · ${esc(qu.label)}</div>` : ''}<ul class="pl">${qRows || `<li class="pl-empty">${now ? '다음에 나올 곡이 없어요' : '노래를 틀면 다음에 나올 곡이 여기에 보여요'}</li>`}${qMore}</ul>`
             : tab === 'top'
-            ? `<ul class="pl">${topRows || '<li class="pl-empty">노래를 들으면 많이 들은 순서대로 여기에 쌓여요</li>'}</ul>`
-            : `<ul class="pl">${rows || `<li class="pl-empty" data-act="pl-add" data-i="${esc(act.id)}">＋ '${esc(act.name)}'에 노래를 담아 보세요</li>`}${more}</ul>`}
+            ? `<ul class="pl">${topRows || '<li class="pl-empty">노래를 들을수록 여기에 쌓여요</li>'}</ul>`
+            : `<ul class="pl">${rows || `<li class="pl-empty" data-act="pl-add" data-i="${esc(act.id)}">이 재생목록은 비어 있어요 · 노래 추가</li>`}${more}</ul>`}
         </div>`;
       }
 
@@ -269,6 +271,21 @@
 
   // theme: 자동 추천 배경 {wall, pen, dark, light} — 없으면 기본 배경 목록에서
   // live: 실제 배경화면 모드 — 진짜 기기의 상태바·독이 있으니 가짜 장식은 빼고 위젯만
+  // 음악 플레이어 아이콘 (이모지 대신 깔끔한 선 아이콘)
+  const svg = (d, vb = '0 0 16 16') => `<svg viewBox="${vb}" aria-hidden="true">${d}</svg>`;
+  const ICON = {
+    play: svg('<path d="M4.5 2.4v11.2a.6.6 0 0 0 .9.52l9.7-5.6a.6.6 0 0 0 0-1.04L5.4 1.88a.6.6 0 0 0-.9.52z" fill="currentColor"/>'),
+    pause: svg('<rect x="3.5" y="2" width="3" height="12" rx=".7" fill="currentColor"/><rect x="9.5" y="2" width="3" height="12" rx=".7" fill="currentColor"/>'),
+    prev: svg('<rect x="2.5" y="2.5" width="1.8" height="11" rx=".6" fill="currentColor"/><path d="M13.5 3.1v9.8a.6.6 0 0 1-.92.5L5.4 8.5a.6.6 0 0 1 0-1l7.18-4.9a.6.6 0 0 1 .92.5z" fill="currentColor"/>'),
+    next: svg('<rect x="11.7" y="2.5" width="1.8" height="11" rx=".6" fill="currentColor"/><path d="M2.5 3.1v9.8a.6.6 0 0 0 .92.5l7.18-4.9a.6.6 0 0 0 0-1L3.42 2.6a.6.6 0 0 0-.92.5z" fill="currentColor"/>'),
+    back10: svg('<path d="M7.2 3.3H10a5.2 5.2 0 1 1-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.4 1.2 6.2 3.3l2.2 2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="10" y="11.4" font-size="5.2" text-anchor="middle" fill="currentColor" font-family="inherit" font-weight="600">10</text>', '0 0 20 16'),
+    fwd10: svg('<path d="M12.8 3.3H10a5.2 5.2 0 1 0 5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M11.6 1.2l2.2 2.1-2.2 2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="10" y="11.4" font-size="5.2" text-anchor="middle" fill="currentColor" font-family="inherit" font-weight="600">10</text>', '0 0 20 16'),
+    plus: svg('<circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v6M5 8h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'),
+    search: svg('<circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'),
+    lib: svg('<path d="M2.5 2.5v11M6 2.5v11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.2 2.9 3.9 10.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'),
+    x: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
+  };
+
   function render(D, S, device, { theme, player, bare, live, noChrome, now, queueIndex = -1, folders, queue } = {}) {
     const [wall, pen, dark, light] = theme ? [theme.wall, theme.pen, theme.dark, theme.light] : WALLS[S.wall ?? 0] || WALLS[0];
     const el = document.createElement('div');

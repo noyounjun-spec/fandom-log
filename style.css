@@ -756,3 +756,137 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .pls-row > button:disabled { opacity: .35; cursor: default; }
 .pls-row > button.danger { border-radius: 999px; padding: 0 10px; background: #ff3b30; color: #fff; font-size: 12px; }
 .pl-tab { max-width: 42%; overflow: hidden; text-overflow: ellipsis; }
+
+/* ═══════ 음악 플레이어 — 스트리밍 앱처럼 차분하게 ═══════ */
+.w-music.sp { --sp-green: #1db954; padding: 16px 18px 10px; gap: 0; letter-spacing: -.01em; }
+.w-music.sp svg { width: 100%; height: 100%; display: block; }
+.w-music.sp .mu-head { align-items: center; gap: 16px; }
+.w-music.sp .mu-cover { width: 96px; height: 96px; border-radius: 8px; box-shadow: 0 8px 22px rgba(0, 0, 0, .22); overflow: hidden; }
+.w-music.sp .mu-info { display: flex; flex-direction: column; justify-content: center; min-height: 96px; }
+.w-music.sp .al-kick { font-size: 10px; font-weight: 600; color: var(--g-sub); letter-spacing: .02em; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-music.sp.is-playing .al-kick { color: var(--g-sub); }
+.w-music.sp .al-name { font-size: 20px; font-weight: 700; letter-spacing: -.025em; margin-top: 0; }
+.w-music.sp .al-art { font-size: 12px; margin-top: 3px; }
+.w-music.sp .q-line { margin: 8px 0 0; font-size: 10.5px; gap: 6px; }
+.w-music.sp .q-from { padding: 0; background: none; color: var(--g-sub); font-weight: 600; }
+.w-music.sp .q-next { color: var(--g-ink); }
+.w-music.sp .q-next small { color: var(--g-sub); font-size: inherit; }
+.w-music.sp .mu-side { display: flex; flex-direction: column; gap: 10px; align-self: flex-start; }
+.sp-ico { width: 20px; height: 20px; color: var(--g-sub); cursor: pointer; display: inline-grid; place-items: center; transition: color .12s, transform .12s; }
+.sp-ico:hover { color: var(--g-ink); transform: scale(1.06); }
+.sp-ico.sm { width: 16px; height: 16px; }
+
+/* 재생 버튼 줄 */
+.w-music.sp .mp { margin-top: 12px; }
+.w-music.sp .mp-ctrl { justify-content: center; gap: 22px; margin: 0 0 6px; }
+.w-music.sp .mp-ctrl > span { width: 16px; height: 16px; color: var(--g-ink); opacity: .78; cursor: pointer; display: grid; place-items: center; transition: opacity .12s, transform .12s; }
+.w-music.sp .mp-ctrl > span:hover { opacity: 1; transform: scale(1.06); }
+.w-music.sp .mp-ctrl .sk { width: 22px; height: 18px; padding: 0; background: none; border-radius: 0; opacity: .6; }
+.w-music.sp .mp-ctrl .big { width: 34px; height: 34px; border-radius: 50%; background: var(--g-ink); color: var(--g-bg, #fff); opacity: 1; padding: 11px; box-sizing: border-box; box-shadow: 0 2px 8px rgba(0, 0, 0, .15); }
+.w-music.sp .mp-ctrl .big:hover { transform: scale(1.06); }
+.w-music.sp .mp-time { gap: 8px; font-size: 9.5px; }
+.w-music.sp .mp-track { height: 3px; border-radius: 3px; overflow: visible; position: relative; }
+.w-music.sp .mp-track i { border-radius: 3px; opacity: 1; background: var(--g-ink); position: relative; }
+.w-music.sp:hover .mp-track i { background: var(--sp-green); }
+.w-music.sp:hover .mp-track i::after { content: ""; position: absolute; right: -5px; top: -3.5px; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+
+/* 칩: 많이 들은 곡 / 재생목록 / 대기열 */
+.w-music.sp .pl-head { display: flex; align-items: center; gap: 6px; margin: 12px 0 6px; overflow: hidden; }
+.w-music.sp .sp-chip { font-size: 11px; padding: 5px 11px; border-radius: 999px; background: var(--g-soft); color: var(--g-ink); font-weight: 500; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .12s; }
+.w-music.sp .sp-chip:hover { filter: brightness(1.04); }
+.w-music.sp .sp-chip.on { background: var(--g-ink); color: var(--g-bg, #fff); }
+.w-music.sp .pl-tools { margin-left: auto; display: flex; gap: 12px; padding-right: 2px; }
+.w-music.sp .sp-sub { font-size: 10px; color: var(--g-sub); margin: 0 0 2px 2px; }
+
+/* 곡 목록 */
+.w-music.sp .pl li.sp-row { height: 38px; gap: 10px; border-bottom: 0; border-radius: 6px; padding: 0 6px; margin: 0 -6px; transition: background .1s; }
+.w-music.sp .pl li.sp-row:hover { background: var(--g-soft); }
+.w-music.sp .pl .no { width: 14px; flex: none; text-align: center; font-size: 11px; color: var(--g-sub); font-variant-numeric: tabular-nums; display: grid; place-items: center; }
+.w-music.sp .pl .no b { font-weight: 400; }
+.w-music.sp .pl li.playing .no b { display: none; }
+.w-music.sp .pl-c { width: 30px; height: 30px; border-radius: 4px; }
+.w-music.sp .pl .tt { display: grid; line-height: 1.25; font-size: 12px; font-weight: 500; }
+.w-music.sp .pl .tt small { margin: 0; font-size: 10.5px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.w-music.sp .pl li.playing .tt { color: var(--sp-green); }
+.w-music.sp .pl .n { font-size: 10.5px; color: var(--g-sub); font-variant-numeric: tabular-nums; }
+.w-music.sp .pl li .q-del { width: 16px; height: 16px; padding: 2px; opacity: 0; color: var(--g-sub); background: none; }
+.w-music.sp .pl li:hover .q-del { opacity: .8; }
+.w-music.sp .pl li .q-del:hover { opacity: 1; color: var(--g-ink); background: none; }
+.w-music.sp .pl li.pl-empty, .w-music.sp .pl li.pl-more { height: 32px; font-size: 11px; }
+.w-music.sp .pl li.pl-more { justify-content: flex-start; padding-left: 2px; font-weight: 500; }
+@media (hover: none) { .w-music.sp .pl li .q-del { opacity: .55; } } /* 터치 화면은 늘 보이게 */
+.wallpaper-mode .w-music.sp .pl li .q-del { opacity: .55; }
+
+/* 재생 중 표시: 움직이는 막대 */
+.eq { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 10px; }
+.eq i { width: 2px; background: var(--sp-green, #1db954); border-radius: 1px; animation: eq 0.9s ease-in-out infinite; }
+.eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
+@keyframes eq { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+.w-music.sp:not(.is-playing) .eq i { animation: none; height: 5px; }
+@media (prefers-reduced-motion: reduce) { .eq i { animation: none; height: 6px; } }
+
+/* 휴대폰 */
+.iphone .w-music.sp, .android .w-music.sp { padding: 12px 14px 8px; }
+.iphone .w-music.sp .mu-cover, .android .w-music.sp .mu-cover { width: 64px; height: 64px; }
+.iphone .w-music.sp .mu-info, .android .w-music.sp .mu-info { min-height: 64px; }
+.iphone .w-music.sp .al-name, .android .w-music.sp .al-name { font-size: 16px; }
+.iphone .w-music.sp .mp-ctrl, .android .w-music.sp .mp-ctrl { gap: 18px; }
+.iphone .w-music.sp .q-line, .android .w-music.sp .q-line { display: none; }
+.iphone .w-music.sp .pl li.sp-row, .android .w-music.sp .pl li.sp-row { height: 30px; }
+.iphone .w-music.sp .pl-c, .android .w-music.sp .pl-c { width: 24px; height: 24px; }
+
+/* ═══════ 검색 · 라이브러리 창 ═══════ */
+.sp-sheet { display: grid; gap: 16px; }
+.sp-search { display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; height: 46px; border-radius: 999px; background: var(--field); color: var(--sub); border: 1.5px solid transparent; transition: border-color .12s; }
+.sp-search:focus-within { border-color: var(--ink); }
+.sp-search svg { width: 18px; height: 18px; flex: none; }
+.sp-search input { flex: 1; min-width: 0; height: 100%; border: 0 !important; background: none !important; padding: 0 !important; font: inherit; font-size: 15px; color: var(--ink); outline: none; box-shadow: none !important; }
+.sp-go { border: 0; border-radius: 999px; height: 34px; padding: 0 14px; background: var(--ink); color: var(--card, #fff); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sp-sec h4, .sp-h { margin: 0 0 6px; font-size: 13px; font-weight: 700; letter-spacing: -.01em; }
+.sp-sheet .song-list button { padding: 6px 8px; border-radius: 8px; gap: 12px; }
+.sp-sheet .sl-cover { width: 44px; height: 44px; border-radius: 4px; }
+.sp-sheet .sl-body b { font-weight: 500; }
+.sp-sheet .sl-pick { width: 22px; height: 22px; padding: 0; background: none; color: var(--sub); display: grid; place-items: center; }
+.sp-sheet .song-list button:hover .sl-pick { color: var(--ink); }
+.sp-sheet .sl-pick svg { width: 100%; height: 100%; }
+.sp-more { border-top: 1px solid var(--line, rgba(127, 127, 127, .2)); padding-top: 10px; }
+.sp-more summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--sub); list-style: none; }
+.sp-more summary::-webkit-details-marker { display: none; }
+.sp-more summary::after { content: ' ›'; display: inline-block; transition: transform .12s; }
+.sp-more[open] summary::after { transform: rotate(90deg); }
+.sp-more-in { display: grid; gap: 10px; margin-top: 10px; }
+.btn.spotify { background: #1db954; color: #fff; }
+
+/* 추가할 재생목록 칩 */
+.pl-pick-row button { font-weight: 500; }
+.pl-pick-row button.on { background: var(--ink); border-color: var(--ink); color: var(--card, #fff); }
+.pl-pick-row button.ghost { border-style: dashed; }
+
+/* 라이브러리 */
+.pls-row { flex-wrap: wrap; padding: 6px 8px; border-radius: 10px; background: none; }
+.pls-row:hover { background: var(--field); }
+.pls-row.on { background: var(--field); outline: none; }
+.pls-art { width: 52px; height: 52px; border-radius: 4px; flex: none; background: var(--accent) center / cover; display: grid; place-items: center; color: var(--sub); overflow: hidden; }
+.pls-art.grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.pls-art.grid i { background: center / cover; }
+.pls-main b { font-weight: 600; } .pls-main b.now { color: #1db954; }
+.pls-row > button.pls-play { width: 38px; height: 38px; min-width: 38px; border-radius: 50%; background: #1db954; color: #000; padding: 11px 10px 11px 12px; box-sizing: border-box; }
+.pls-row > button.pls-play svg { width: 100%; height: 100%; display: block; }
+.pls-row > button.pls-more { background: none; font-size: 18px; color: var(--sub); }
+.pls-acts { width: 100%; display: flex; gap: 6px; padding: 6px 0 2px 62px; }
+.pls-acts button { border: 1px solid var(--line, rgba(127, 127, 127, .3)); background: none; color: inherit; font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.pls-acts button.warn { color: #e0245e; border-color: rgba(224, 36, 94, .35); }
+.pls-acts button:disabled { opacity: .4; cursor: default; }
+.desk { --g-bg: #fff; }
+.desk.dark { --g-bg: #121212; }
+
+.w-music.sp .sp-ico.mp-pick { padding: 0; margin: 0; background: none; font-size: inherit; width: 20px; height: 20px; }
+.sp-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+/* 아래 '지금 재생 중' 막대 */
+.np-bar button svg { width: 16px; height: 16px; display: block; }
+.np-bar .np-tg { width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--card, #fff); display: grid; place-items: center; padding: 0; }
+.np-bar .np-tg svg { width: 13px; height: 13px; }
+.np-bar [data-np=stop] svg { width: 14px; height: 14px; opacity: .6; }
+.np-prog i { background: #1db954; }
+.np-bar .np-full { font-size: 12px; font-weight: 600; background: none; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 999px; padding: 6px 11px; }
+.w-music.sp .pl li.playing .tt { color: var(--g-ink); font-weight: 700; }
