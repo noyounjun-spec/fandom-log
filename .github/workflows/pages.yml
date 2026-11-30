@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 비밀 키가 코드에 들어가 있지 않은지 확인
+        shell: bash
+        run: |
+          if grep -rEn "AIza[0-9A-Za-z_-]{35}" --exclude-dir=node_modules --exclude-dir=.git . ; then
+            echo "::error::Google API 키가 코드에 들어 있어요. 키는 .env 나 설정 화면에만 넣어 주세요."; exit 1
+          fi
       - run: touch public/.nojekyll
       # 열려 있는 앱·탭이 새 버전을 알아채고 스스로 새로 고침하도록
       - run: echo "{\"v\":\"${GITHUB_SHA}\"}" > public/version.json

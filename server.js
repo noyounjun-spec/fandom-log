@@ -10,6 +10,18 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 
+// .env (GitHub에 안 올라가는 비밀 값)를 읽어요 — 'node server.js'로 이 컴퓨터에서 띄울 때만 써요
+function loadEnv() {
+  try {
+    for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+      if (m && !line.trim().startsWith('#') && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+    }
+  } catch {} // .env가 없으면 그냥 넘어가요
+}
+const LOCAL_DEV = require.main === module; // 노트북 앱(설치본) 안에서는 .env를 쓰지 않아요
+if (LOCAL_DEV) loadEnv();
+
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '127.0.0.1'; // Spotify 로그인은 'localhost' 대신 127.0.0.1 주소만 허용
 const ROOT = path.join(__dirname, 'public');
@@ -144,6 +156,10 @@ async function handle(req, res) {
   if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
+    // 이 컴퓨터에서 개발할 때만: .env의 YouTube 키를 화면에 넘겨 줘요 (파일에는 저장되지 않아요)
+    if (LOCAL_DEV && p === '/config.js' && process.env.YOUTUBE_API_KEY) {
+      data = Buffer.concat([data, Buffer.from(`\nwindow.FANDOM_CONFIG.youtubeApiKey = ${JSON.stringify(process.env.YOUTUBE_API_KEY)}; // .env에서 (개발용)\n`)]);
+    }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(data);
   });

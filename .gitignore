@@ -1,2 +1,6 @@
 node_modules/
 dist/
+# 비밀 키 파일 (절대 GitHub에 올리지 않기)
+.env
+.env.*
+!.env.example
