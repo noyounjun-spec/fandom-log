@@ -1299,8 +1299,10 @@ async function playOnSpotify(t) {
   if (!t.link) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.link = m.url; t.cover ||= m.cover; t.preview ||= m.preview; } catch {} }
   spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
   const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
-  if (r?.ok) { spLastErr = ''; setTimeout(pollNow, 300); return true; }
-  spLastErr = `${t.title} → ${r?.error || '응답 없음'}`;
+  if (r?.ok) { spLastErr = ''; try { localStorage.removeItem('sp-last-err'); } catch {} setTimeout(pollNow, 300); return true; }
+  spLastErr = `${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} '${t.title}' → ${r?.error || '응답 없음'}${r?.why ? ` (${r.why})` : ''}`;
+  try { localStorage.setItem('sp-last-err', spLastErr); } catch {} // 다른 창(설정 화면)에서도 보이게
+  toast(`Spotify로 못 틀었어요: ${r?.error || '응답 없음'}${ytKey() ? ' → YouTube로 틀어요' : ''}`);
   if (r?.noApp) spFailed = true; // Spotify 앱이 없으면 이번에는 YouTube·미리듣기로
   if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; } // 곡은 Spotify에 열렸어요 (▶만 누르면 돼요)
   if (ytKey()) { P.engine = 'youtube'; if (await playOnYouTube(t)) return true; } // Spotify에 없는 곡·Spotify 앱이 없을 때만 YouTube로
@@ -2299,7 +2301,7 @@ function renderPlayPanel() {
     youtube: '지금: <b>YouTube</b>로 전곡 재생 — 작은 영상 창이 같이 떠요.',
     preview: `지금: <b>30초 미리듣기</b>${desk ? '' : ' — 노트북 앱에서는 Spotify 앱으로, 아래에 YouTube 키를 넣으면 어디서나 전곡으로 들을 수 있어요'}`,
   }[eng] + (window.fandomDesktop && !desk ? '<br><b style="color:#e0245e">노트북 앱이 예전 버전이라 Spotify 앱으로 틀 수 없어요.</b> 작업 표시줄의 덕질로그 아이콘 오른쪽 클릭 → <b>"새 버전 설치하고 다시 시작"</b>(없으면 "업데이트 확인")을 눌러 주세요.' : '')
-    + (spLastErr ? `<br><small>마지막 Spotify 시도: ${esc(spLastErr)}</small>` : '');
+    + ((() => { const e = spLastErr || (() => { try { return localStorage.getItem('sp-last-err'); } catch { return ''; } })(); return e ? `<br><b style="color:#e0245e">마지막 Spotify 실패: ${esc(e)}</b>` : ''; })());
   const k = ytKey(), own = (() => { try { return localStorage.getItem('yt-key') || ''; } catch { return ''; } })();
   $('#yt-key').value = own;
   $('#yt-key-state').textContent = own ? '이 기기에만 저장된 내 키를 써요 (다른 곳으로 보내지 않아요)' : k ? '개발용 키(.env)를 쓰고 있어요' : '키는 이 기기에만 저장돼요. 다른 사람·GitHub에 공유되지 않아요';
