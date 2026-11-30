@@ -1172,6 +1172,7 @@ async function ytPlay(track) {
       events: {
         onReady: (e) => e.target.playVideo(),
         onStateChange: (e) => {
+          YTP.state = e.data;
           const wasPlaying = YTP.playing;
           YTP.playing = e.data === window.YT.PlayerState.PLAYING;
           if (wasPlaying !== YTP.playing) { redraw(); updateMediaSessionYT(); }
@@ -1205,7 +1206,43 @@ function updateMediaSessionYT() {
   navigator.mediaSession.metadata = new MediaMetadata({ title: YTP.track.title, artist: YTP.track.artist || '', album: '덕질로그', artwork: YTP.track.cover ? [{ src: YTP.track.cover, sizes: '600x600' }] : [] });
 }
 $('#yt-close').onclick = ytStop;
-$('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.toggle('big', YTP.big); };
+$('#yt-size').onclick = () => { YTP.big = !YTP.big; $('#yt-holder').classList.toggle('big', YTP.big); placeYt(); };
+// 유튜브 창은 규칙상 화면에 보여야 해서, 대신 작고 깔끔하게 + 끌어서 원하는 곳에 둘 수 있게
+const YT_POS_KEY = `yt-pos-${new URLSearchParams(location.search).has('wallpaper') ? 'wall' : 'win'}`;
+function placeYt() {
+  const h = $('#yt-holder');
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem(YT_POS_KEY) || 'null'); } catch {}
+  if (!pos) { h.style.left = h.style.top = ''; return; }
+  const w = h.offsetWidth || 360, hh = h.offsetHeight || 230;
+  h.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, pos.x))}px`;
+  h.style.top = `${Math.max(8, Math.min(innerHeight - hh - 8, pos.y))}px`;
+  h.style.bottom = 'auto';
+}
+(() => {
+  const h = $('#yt-holder'), head = $('.yt-head', h);
+  let drag = null;
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const r = h.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    head.setPointerCapture(e.pointerId); h.classList.add('dragging');
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    h.style.left = `${e.clientX - drag.dx}px`; h.style.top = `${e.clientY - drag.dy}px`; h.style.bottom = 'auto';
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null; h.classList.remove('dragging');
+    const r = h.getBoundingClientRect();
+    try { localStorage.setItem(YT_POS_KEY, JSON.stringify({ x: r.left, y: r.top })); } catch {}
+    placeYt();
+  };
+  head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+  addEventListener('resize', placeYt);
+  placeYt();
+})();
 $('#yt-open').onclick = () => YTP.track && window.open(YTP.track.link || `https://www.youtube.com/watch?v=${YTP.track.youtube}`, '_blank');
 
 // 고른 곡 바로 틀기: 유튜브면 전곡, 아니면 30초 미리듣기
@@ -1320,10 +1357,10 @@ async function playOnYouTube(t) {
   if (!t.cover) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.cover = m.cover; } catch {} }
   P.engine = 'youtube';
   await ytPlay({ title: t.title, artist: t.artist, cover: t.cover, youtube: id, link: `https://www.youtube.com/watch?v=${id}`, ctx: true });
-  // 브라우저가 소리 나는 자동 재생을 막으면(주로 휴대폰): 영상 창을 키우고 ▶를 한 번 눌러 달라고
+  // 휴대폰 브라우저가 자동 재생을 막으면 ▶를 한 번 눌러 달라고만 (광고가 나오는 중일 수도 있어서 창은 키우지 않아요)
   setTimeout(() => {
-    if (YTP.track?.youtube === id && !YTP.playing) { YTP.big = true; $('#yt-holder').classList.add('big'); toast('영상 창의 ▶를 한 번 눌러 주세요 (브라우저가 자동 재생을 막았어요)'); }
-  }, 3500);
+    if (YTP.track?.youtube === id && YTP.state === -1 && !window.fandomDesktop) toast('작은 영상 창의 ▶를 한 번 눌러 주세요');
+  }, 5000);
   return true;
 }
 // 전곡 재생을 할 수 없을 때(키 없음) 한 번 물어보기: 그 자리에서 키를 넣으면 바로 전곡으로
