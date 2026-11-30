@@ -453,8 +453,8 @@ app.whenReady().then(async () => {
   // 앱 자동 업데이트: 켜고 30초 뒤, 그다음엔 3시간마다 새 버전 확인
   setTimeout(checkAppUpdate, 30e3);
   setInterval(checkAppUpdate, 3 * 3600e3);
-  // 받아 둔 새 버전은 컴퓨터를 15분 넘게 안 쓰고 있을 때 조용히 설치하고 다시 켜요 (끌 때도 설치돼요)
-  setInterval(() => { if (updateReady && powerMonitor.getSystemIdleTime() >= 15 * 60) installUpdate(true); }, 5 * 60e3);
+  // 받아 둔 새 버전은 컴퓨터를 3분 넘게 안 쓰고 있을 때 조용히 설치하고 다시 켜요 (끌 때도 설치돼요)
+  setInterval(() => { if (updateReady && powerMonitor.getSystemIdleTime() >= 3 * 60) installUpdate(true); }, 60e3);
 });
 
 function buildTray() {
@@ -485,7 +485,7 @@ function markReady(version, extra = {}) {
   updateReady = { version, ...extra };
   wlog(`새 버전 v${version} 받아 둠 (지금 v${app.getVersion()})`);
   buildTray();
-  try { tray?.displayBalloon?.({ title: '덕질로그', content: `새 버전 v${version}이 준비됐어요. 쉬는 동안 자동으로 설치돼요.` }); } catch {}
+  try { tray?.displayBalloon?.({ title: '덕질로그', content: `새 버전 v${version}이 준비됐어요. 3분 쉬는 동안 자동으로 설치돼요 (트레이 메뉴에서 바로 설치도 돼요).` }); } catch {}
 }
 async function checkAppUpdate(manual = false) {
   if (!app.isPackaged || checking || updateReady) return;

@@ -1275,7 +1275,7 @@ setInterval(maybeReloadForUpdate, 60e3);
 // ═════════════ 전곡 재생 ═════════════
 // 미리듣기(30초) 대신 끝까지: 노트북 앱이면 이 노트북의 Spotify 앱으로(무료 계정 OK, 광고 포함),
 // 아니면 YouTube로(유튜브 API 키가 있을 때). 둘 다 안 되면 미리듣기.
-let playTurn = 0, spFailed = false;
+let playTurn = 0, spFailed = false, spLastErr = '';
 const PLAY_PREF = () => { try { return localStorage.getItem('play-engine') || 'auto'; } catch { return 'auto'; } };
 const ytKey = () => { try { return localStorage.getItem('yt-key') || window.FANDOM_CONFIG?.youtubeApiKey || ''; } catch { return window.FANDOM_CONFIG?.youtubeApiKey || ''; } };
 const canSpotifyApp = () => !!window.fandomDesktop?.spotifyPlay && !spFailed;
@@ -1284,7 +1284,14 @@ function playEngine() {
   if (pref === 'preview') return 'preview';
   if (pref === 'youtube') return ytKey() ? 'youtube' : 'preview';
   if (canSpotifyApp()) return 'spotify'; // 노트북 앱: Spotify 앱이 먼저 (유튜브 창·유튜브 광고 없이)
+  if (window.fandomDesktop && !window.fandomDesktop.spotifyPlay) oldAppNotice(); // 예전 노트북 앱이라 Spotify로 못 틀어요
   return ytKey() ? 'youtube' : 'preview';
+}
+let oldAppTold = false;
+function oldAppNotice() {
+  if (oldAppTold) return;
+  oldAppTold = true;
+  setTimeout(() => toast('노트북 앱 업데이트가 필요해요 → 작업 표시줄 덕질로그 아이콘 오른쪽 클릭 → "새 버전 설치하고 다시 시작" (그 전까지는 YouTube로 틀어요)'), 800);
 }
 const ENGINE_NAME = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
 let spWatch = { title: '', at: 0, seen: false, adv: '' };
@@ -1292,7 +1299,8 @@ async function playOnSpotify(t) {
   if (!t.link) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.link = m.url; t.cover ||= m.cover; t.preview ||= m.preview; } catch {} }
   spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
   const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
-  if (r?.ok) { setTimeout(pollNow, 300); return true; }
+  if (r?.ok) { spLastErr = ''; setTimeout(pollNow, 300); return true; }
+  spLastErr = `${t.title} → ${r?.error || '응답 없음'}`;
   if (r?.noApp) spFailed = true; // Spotify 앱이 없으면 이번에는 YouTube·미리듣기로
   if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; } // 곡은 Spotify에 열렸어요 (▶만 누르면 돼요)
   if (ytKey()) { P.engine = 'youtube'; if (await playOnYouTube(t)) return true; } // Spotify에 없는 곡·Spotify 앱이 없을 때만 YouTube로
@@ -2290,7 +2298,8 @@ function renderPlayPanel() {
     spotify: '지금: <b>Spotify 앱</b>으로 전곡 재생 — 이 노트북의 Spotify 앱이 노래를 틀어요 (무료 계정은 광고가 나와요). 덕질로그의 재생목록·다음 곡·버튼은 그대로 써요.',
     youtube: '지금: <b>YouTube</b>로 전곡 재생 — 작은 영상 창이 같이 떠요.',
     preview: `지금: <b>30초 미리듣기</b>${desk ? '' : ' — 노트북 앱에서는 Spotify 앱으로, 아래에 YouTube 키를 넣으면 어디서나 전곡으로 들을 수 있어요'}`,
-  }[eng];
+  }[eng] + (window.fandomDesktop && !desk ? '<br><b style="color:#e0245e">노트북 앱이 예전 버전이라 Spotify 앱으로 틀 수 없어요.</b> 작업 표시줄의 덕질로그 아이콘 오른쪽 클릭 → <b>"새 버전 설치하고 다시 시작"</b>(없으면 "업데이트 확인")을 눌러 주세요.' : '')
+    + (spLastErr ? `<br><small>마지막 Spotify 시도: ${esc(spLastErr)}</small>` : '');
   const k = ytKey(), own = (() => { try { return localStorage.getItem('yt-key') || ''; } catch { return ''; } })();
   $('#yt-key').value = own;
   $('#yt-key-state').textContent = own ? '이 기기에만 저장된 내 키를 써요 (다른 곳으로 보내지 않아요)' : k ? '개발용 키(.env)를 쓰고 있어요' : '키는 이 기기에만 저장돼요. 다른 사람·GitHub에 공유되지 않아요';
