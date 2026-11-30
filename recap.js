@@ -121,14 +121,16 @@
         const kicker = now ? (SRC[now.source] || '지금 재생 중') : (W.song?.title ? '올해의 노래' : (W.album?.title ? '많이 들은 앨범' : '올해의 노래'));
         const fmt = (ms) => { const x = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(x / 60)}:${two(x % 60)}`; };
         const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
-        const pl = ctx.S.playlist || [];
+        const pls = ctx.S.playlists || [];
+        const act = pls.find((p) => p.id === ctx.S.activePl) || pls[0] || { id: 'pl1', name: '나의 플레이리스트', tracks: ctx.S.playlist || [] };
+        const pl = act.tracks || [];
         const wide = isWide(ctx.device);
         const maxRows = wide ? 4 : ctx.device === 'ipad' ? 4 : 3;
         const rows = pl.slice(0, maxRows).map((t, i) => {
           const on = now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && now.title === t.title));
-          return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${i}"><span class="no">${on ? '♪' : i + 1}</span>
+          return `<li class="${on ? 'playing' : ''}" data-act="pl-play" data-i="${esc(act.id)}:${i}"><span class="no">${on ? '♪' : i + 1}</span>
             <span class="pl-c" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}"></span>
-            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span><span class="q-del" data-act="pl-del" data-i="${i}" title="플레이리스트에서 빼기">✕</span></li>`;
+            <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span><span class="n">${t.plays ? `▶${t.plays}` : ''}</span><span class="q-del" data-act="pl-del" data-i="${esc(act.id)}:${i}" title="이 재생목록에서 빼기">✕</span></li>`;
         }).join('');
         const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">＋${pl.length - maxRows}곡 더 보기</li>` : '';
         // '많이 들은 순': 들을 때마다 횟수가 올라가고 순서가 바로 바뀌어요
@@ -157,16 +159,16 @@
           <div class="mp">
             <div class="mp-time" style="${now?.duration ? '' : 'visibility:hidden'}"><span data-np-el>${fmt(now?.progress)}</span><div class="mp-track"><i data-np-bar style="width:${pct}%"></i></div><span data-np-rem>-${fmt((now?.duration || 0) - (now?.progress || 0))}</span></div>
             <div class="mp-ctrl"><span data-act="seek-back" class="sk" title="10초 뒤로">↺10</span><span data-act="prev" title="이전 곡">◀◀</span><span data-act="${now ? 'toggle' : 'song'}" class="big" title="재생/멈춤">${now?.playing ? '❚❚' : '▶'}</span><span data-act="next" title="다음 곡">▶▶</span><span data-act="seek-fwd" class="sk" title="10초 앞으로">10↻</span>
-              <span class="mp-chips">${now ? '<span data-act="add-now" class="mp-chip" title="다음 곡으로 담기">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 고르기</span></span></div>
+              <span class="mp-chips">${now ? '<span data-act="add-now" class="mp-chip" title="재생목록에 담기">＋ 담기</span>' : ''}<span data-act="pick" class="mp-chip mp-pick">🎵 고르기</span></span></div>
           </div>
           ${qu.label ? `<div class="q-line" data-act="tab-q"><span class="q-from">${esc(qu.label)}</span><span class="q-next">${nextT ? `다음 곡 <b>${esc(nextT.title)}</b>${nextT.kind === 'up' ? ' <em>담은 곡</em>' : ''}${qu.waiting ? ' · ▶▶를 누르면 나와요' : ''}` : '다음 곡 없음'}</span></div>` : ''}
-          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">나의 플레이리스트 ${pl.length}</span><span class="pl-tab ${tab === 'q' ? 'on' : ''}" data-act="tab-q">⏭ 다음 곡 ${qu.items.length}</span>
-            ${tab === 'pl' ? `<span data-act="pl-add" class="mp-chip">＋ 노래 추가</span>${pl.length ? '<span data-act="pl-edit" class="mp-chip">편집</span>' : ''}` : ''}</div>
+          <div class="pl-head"><span class="pl-tab ${tab === 'top' ? 'on' : ''}" data-act="tab-top">🔥 많이 들은 순</span><span class="pl-tab ${tab === 'pl' ? 'on' : ''}" data-act="tab-pl">📃 ${esc(act.name)} ${pl.length}</span><span class="pl-tab ${tab === 'q' ? 'on' : ''}" data-act="tab-q">⏭ 다음 곡 ${qu.items.length}</span>
+            ${tab === 'pl' ? `<span data-act="pl-lists" class="mp-chip" title="재생목록 고르기·만들기">재생목록 ${pls.length || 1} ▾</span><span data-act="pl-add" data-i="${esc(act.id)}" class="mp-chip">＋ 추가</span>` : ''}</div>
           ${tab === 'q'
             ? `<ul class="pl">${qRows || `<li class="pl-empty">${qu.label ? '다음 곡이 없어요. ＋ 담기로 다음 곡을 넣어 보세요' : '노래를 틀면 다음에 나올 곡이 여기에 보여요'}</li>`}${qMore}</ul>`
             : tab === 'top'
             ? `<ul class="pl">${topRows || '<li class="pl-empty">노래를 들으면 많이 들은 순서대로 여기에 쌓여요</li>'}</ul>`
-            : `<ul class="pl">${rows || '<li class="pl-empty" data-act="pl-add">＋ 노래를 추가해서 나만의 플레이리스트를 만들어 보세요</li>'}${more}</ul>`}
+            : `<ul class="pl">${rows || `<li class="pl-empty" data-act="pl-add" data-i="${esc(act.id)}">＋ '${esc(act.name)}'에 노래를 담아 보세요</li>`}${more}</ul>`}
         </div>`;
       }
 

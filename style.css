@@ -738,3 +738,21 @@ input[type=range] { appearance: auto; -webkit-appearance: auto; padding: 0; bord
 .pl-head { overflow: hidden; }
 .iphone .q-line, .android .q-line { display: none; }
 .pl-head .pl-tab + .pl-tab + .pl-tab + .mp-chip { margin-left: auto; }
+
+/* 재생목록 여러 개 */
+.pl-pick-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-pick-row button { border: 1px solid var(--line, rgba(127,127,127,.3)); background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.pl-pick-row button.on { background: #fa2d48; border-color: #fa2d48; color: #fff; }
+.pl-pick-row button small { opacity: .7; margin-left: 2px; }
+.pls { display: grid; gap: 6px; }
+.pls-row { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(127, 127, 127, .08); }
+.pls-row.on { background: rgba(250, 45, 72, .1); outline: 1.5px solid rgba(250, 45, 72, .45); }
+.pls-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }
+.pls-main .sl-body { display: grid; min-width: 0; }
+.pls-main b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pls-main small { font-size: 12px; opacity: .6; }
+.pls-row > button:not(.pls-main) { flex: none; min-width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(127, 127, 127, .14); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.pls-row > button.pls-play { background: #fa2d48; color: #fff; }
+.pls-row > button:disabled { opacity: .35; cursor: default; }
+.pls-row > button.danger { border-radius: 999px; padding: 0 10px; background: #ff3b30; color: #fff; font-size: 12px; }
+.pl-tab { max-width: 42%; overflow: hidden; text-overflow: ellipsis; }
