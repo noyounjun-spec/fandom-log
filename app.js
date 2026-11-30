@@ -1283,9 +1283,8 @@ function playEngine() {
   const pref = PLAY_PREF();
   if (pref === 'preview') return 'preview';
   if (pref === 'youtube') return ytKey() ? 'youtube' : 'preview';
-  if (pref === 'spotify' && canSpotifyApp()) return 'spotify';
-  if (ytKey()) return 'youtube';
-  return canSpotifyApp() ? 'spotify' : 'preview';
+  if (canSpotifyApp()) return 'spotify'; // 노트북 앱: Spotify 앱이 먼저 (유튜브 창·유튜브 광고 없이)
+  return ytKey() ? 'youtube' : 'preview';
 }
 const ENGINE_NAME = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
 let spWatch = { title: '', at: 0, seen: false, adv: '' };
@@ -1295,8 +1294,8 @@ async function playOnSpotify(t) {
   const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
   if (r?.ok) { setTimeout(pollNow, 300); return true; }
   if (r?.noApp) spFailed = true; // Spotify 앱이 없으면 이번에는 YouTube·미리듣기로
-  if (ytKey()) { P.engine = 'youtube'; if (await playOnYouTube(t)) return true; } // Spotify가 자동으로 못 틀면 YouTube로 끝까지
-  if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; }
+  if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; } // 곡은 Spotify에 열렸어요 (▶만 누르면 돼요)
+  if (ytKey()) { P.engine = 'youtube'; if (await playOnYouTube(t)) return true; } // Spotify에 없는 곡·Spotify 앱이 없을 때만 YouTube로
   toast(`${r?.error || 'Spotify에서 틀지 못했어요'} · 미리듣기로 들려 드려요`);
   return false;
 }
