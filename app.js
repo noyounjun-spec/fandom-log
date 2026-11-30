@@ -365,12 +365,28 @@ function albumList() {
   const cover = Recap.imgUrl(W.album);
   return (W.album.tracks || []).map((t) => ({ ...t, artist: t.artist || W.album.sub, cover }));
 }
-async function playAt(list, i, from) {
+async function playAt(list, i, from, opt = {}) {
   const tgt = soundTarget();
-  if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'playAt', args: [JSON.parse(JSON.stringify(list)), i, from] });
-  if (YTP.track) ytStop();
-  pbClaim(); pauseOtherApp();
+  if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'playAt', args: [JSON.parse(JSON.stringify(list)), i, from, opt] });
   if (!list.length) return toast('재생할 노래가 없어요. 음악 앱을 연결해 보세요');
+  const eng = opt.engine || playEngine();
+  const myTurn = ++playTurn; // 빨리 여러 번 누르면 마지막 것만
+  if (YTP.track && eng !== 'youtube') ytStop();
+  pbClaim();
+  if (eng !== 'spotify') pauseOtherApp();
+  // 전곡 재생: Spotify 앱(노트북) 또는 YouTube
+  if (eng !== 'preview') {
+    const t = list[i];
+    P.audio.pause();
+    Object.assign(P, { list, i, from, now: null, playing: false, ext: t, engine: eng });
+    if (eng === 'spotify') spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' }; // 앞 곡이 아직 나오는 동안 헷갈리지 않게
+    showNowBar(); redraw();
+    const ok = eng === 'spotify' ? await playOnSpotify(t) : await playOnYouTube(t);
+    if (myTurn !== playTurn) return;
+    if (ok) { redraw(); pbState(); desktopChanged(); return; }
+    P.ext = null; // 이 곡은 미리듣기로
+  }
+  P.engine = 'preview'; P.ext = null;
   for (let tries = 0; tries < list.length; tries++, i = (i + 1) % list.length) {
     const t = list[i];
     if (!t.preview) {
@@ -389,18 +405,18 @@ async function playAt(list, i, from) {
   toast('미리듣기를 찾지 못했어요');
 }
 function toggle() {
-  if (!P.now) return playChosen();
+  if (!P.now) return P.ext ? handleAct('toggle') : playChosen();
   P.audio.paused ? P.audio.play() : P.audio.pause();
 }
 // 다음·이전 곡: 한 곡만 틀던 중이면 '많이 들은 순' 목록에서 이어서
 function topList() { return (R.playlist || []).filter((x) => x.n).map((t) => ({ title: t.title, artist: t.artist, cover: t.cover, preview: t.preview, link: t.link })); }
 function step(d) {
   if (d > 0 && playUpNext()) return;
-  if (!P.now) return playChosen();
+  if (!ctxOn()) return playChosen();
   if (P.from === 'ai') {
     const j = P.i + d;
-    if (j < 0) { P.audio.currentTime = 0; return; }
-    if (j >= P.list.length) { fillRadio(P.now).then(() => (P.i + 1 < P.list.length ? playAt(P.list, P.i + 1, 'ai') : toast('다음 추천 곡을 찾지 못했어요'))); return; }
+    if (j < 0) { if (P.now) P.audio.currentTime = 0; else seekBy(-600); return; }
+    if (j >= P.list.length) { fillRadio(P.now || P.ext).then(() => (P.i + 1 < P.list.length ? playAt(P.list, P.i + 1, 'ai') : toast('다음 곡을 찾지 못했어요'))); return; }
     if (P.list.length - j <= 3) fillRadio(P.list[j]);
     return playAt(P.list, j, 'ai');
   }
@@ -411,9 +427,16 @@ function step(d) {
   const k = list.findIndex((t) => t.title === P.now.title);
   return playAt(list, k < 0 ? 0 : (k + d + list.length) % list.length, 'top');
 }
-function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false }); redraw(); showNowBar(); desktopChanged(); }
+function stopMusic() { P.audio.pause(); P.audio.removeAttribute('src'); Object.assign(P, { now: null, playing: false, ext: null }); if (YTP.track) ytStop(); redraw(); showNowBar(); desktopChanged(); }
 P.audio.onplay = P.audio.onpause = () => { P.playing = !P.audio.paused; redraw(); showNowBar(); pbState(); };
-P.audio.onended = () => playUpNext() || (P.from === 'queue' ? queueStep(1) : step(1));
+P.audio.onended = () => advance();
+// 한 곡이 끝났을 때 다음으로: 대기열 → 재생목록 → 지금 목록
+function advance() {
+  if (playUpNext()) return;
+  if (queueIndexNow() >= 0 || (P.from === 'queue' && Q.on)) return queueStep(1);
+  if (ctxOn()) return step(1);
+  if (YTP.track) startRadioAfter(YTP.track);
+}
 P.audio.ontimeupdate = updateProgress;
 function updateProgress() {
   const n = typeof currentNow === 'function' && R ? currentNow() : null;
@@ -558,6 +581,7 @@ function handleAct(a, i) {
   if ((a === 'prev' || a === 'next') && queueIndexNow() >= 0) return queueStep(a === 'next' ? 1 : -1);
   // 10초 뒤로 / 앞으로
   if (a === 'seek-back' || a === 'seek-fwd') return seekBy(a === 'seek-fwd' ? 10 : -10);
+  if ((a === 'prev' || a === 'next') && P.ext) return step(a === 'next' ? 1 : -1); // 전곡 재생 중: 덕질로그 목록대로
   // 다른 앱(Spotify·브라우저의 유튜브·멜론 등)에서 나오는 곡: 노트북 앱이면 바탕화면에서 바로 조작 (프리미엄 필요 없음)
   if (EXT && !P.now && !YTP.track && ['toggle', 'prev', 'next'].includes(a)) {
     if (DESKTOP_SOURCES.includes(EXT.source)) {
@@ -1048,6 +1072,7 @@ async function pollNow() {
       if (P.now) stopMusic(); if (YTP.track) ytStop();
     }
     EXT = now;
+    if (P.ext && P.engine === 'spotify') spotifyWatch(now);
     if (trackChanged || stateChanged || coverChanged) { redraw(); if (trackChanged || coverChanged) desktopChanged(); }
     if (trackChanged && now?.playing) logPlay(now); // 들은 횟수 → 많이 들은 아티스트
   } catch {}
@@ -1074,6 +1099,8 @@ function currentNow() {
     return { title: YTP.track.title, artist: YTP.track.artist, cover: YTP.track.cover, playing: YTP.playing, source: 'youtube', progress, duration, canControl: true };
   }
   if (P.now) return { title: P.now.title, artist: P.now.artist, cover: P.now.cover, playing: P.playing, source: 'preview', progress: P.audio.currentTime * 1000, duration: (P.audio.duration || 30) * 1000, canControl: true };
+  // 전곡 재생을 막 시작해서 Spotify·YouTube가 아직 곡을 알려 주기 전: 고른 곡을 먼저 보여 주기
+  if (P.ext && !YTP.track && !(EXT && sameSong(EXT.title, P.ext.title))) return { title: P.ext.title, artist: P.ext.artist, cover: P.ext.cover, playing: false, source: P.engine === 'youtube' ? 'youtube' : 'spotify-app', progress: 0, duration: 0, canControl: true };
   const rn = remoteNow();
   if (rn) return rn;
   if (EXT) return { ...EXT, progress: EXT.progress != null && EXT.playing ? Math.min(EXT.duration || Infinity, EXT.progress + (Date.now() - EXT.at)) : EXT.progress };
@@ -1131,6 +1158,7 @@ async function ytPlay(track) {
   const tgt = soundTarget();
   if (tgt) return void window.fandomDesktop.sendAction(tgt, { fn: 'ytPlay', args: [JSON.parse(JSON.stringify(track))] });
   pbClaim(); pauseOtherApp();
+  if (!track.ctx) { P.ext = null; P.engine = 'preview'; } // 목록에서 틀지 않은 유튜브 곡
   if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); }
   YTP.track = track;
   $('#yt-holder').classList.remove('hidden');
@@ -1147,9 +1175,12 @@ async function ytPlay(track) {
           YTP.playing = e.data === window.YT.PlayerState.PLAYING;
           if (wasPlaying !== YTP.playing) { redraw(); updateMediaSessionYT(); }
           if (wasPlaying !== YTP.playing) pbState();
-          if (e.data === window.YT.PlayerState.ENDED && !playUpNext()) { if (queueIndexNow() >= 0) queueStep(1); else { const s = YTP.track; startRadioAfter(s); } }
+          if (e.data === window.YT.PlayerState.ENDED) advance();
         },
-        onError: () => toast('이 영상은 다른 곳에서 재생할 수 없게 막혀 있어요. 유튜브에서 열어 주세요'),
+        onError: () => {
+          if (P.ext && P.engine === 'youtube') { ytForget(P.ext); toast('이 영상은 여기서 틀 수 없어서 미리듣기로 들려 드려요'); return playAt(P.list, P.i, P.from, { engine: 'preview' }); }
+          toast('이 영상은 다른 곳에서 재생할 수 없게 막혀 있어요. 유튜브에서 열어 주세요');
+        },
       },
     });
   } else YTP.player.loadVideoById(track.youtube);
@@ -1160,6 +1191,7 @@ async function ytPlay(track) {
 function ytStop() {
   try { YTP.player?.stopVideo(); } catch {}
   Object.assign(YTP, { track: null, playing: false });
+  if (P.engine === 'youtube') P.ext = null;
   $('#yt-holder').classList.add('hidden');
   redraw(); desktopChanged();
 }
@@ -1192,7 +1224,7 @@ async function checkBuild() {
 }
 function maybeReloadForUpdate() {
   if (!buildNew) return;
-  const busy = P.playing || YTP.playing || $('#sheet').classList.contains('open') || ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+  const busy = P.playing || YTP.playing || (P.ext && EXT?.playing) || $('#sheet').classList.contains('open') || ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
   if (busy) return;
   // 노래가 나오는 창은 소리를 끊지 않게, 다른 창이 새로 고치는 동안 그대로
   if (IS_OVERLAY && document.visibilityState === 'visible') return;
@@ -1202,13 +1234,101 @@ setTimeout(checkBuild, 20e3);
 setInterval(checkBuild, 15 * 60e3);
 setInterval(maybeReloadForUpdate, 60e3);
 
+// ═════════════ 전곡 재생 ═════════════
+// 미리듣기(30초) 대신 끝까지: 노트북 앱이면 이 노트북의 Spotify 앱으로(무료 계정 OK, 광고 포함),
+// 아니면 YouTube로(유튜브 API 키가 있을 때). 둘 다 안 되면 미리듣기.
+let playTurn = 0, spFailed = false;
+const PLAY_PREF = () => { try { return localStorage.getItem('play-engine') || 'auto'; } catch { return 'auto'; } };
+const ytKey = () => { try { return localStorage.getItem('yt-key') || window.FANDOM_CONFIG?.youtubeApiKey || ''; } catch { return window.FANDOM_CONFIG?.youtubeApiKey || ''; } };
+const canSpotifyApp = () => !!window.fandomDesktop?.spotifyPlay && !spFailed;
+function playEngine() {
+  const pref = PLAY_PREF();
+  if (pref === 'preview') return 'preview';
+  if (pref === 'youtube') return ytKey() ? 'youtube' : 'preview';
+  if (canSpotifyApp()) return 'spotify';
+  return ytKey() ? 'youtube' : 'preview';
+}
+const ENGINE_NAME = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
+let spWatch = { title: '', at: 0, seen: false, adv: '' };
+async function playOnSpotify(t) {
+  if (!t.link) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.link = m.url; t.cover ||= m.cover; t.preview ||= m.preview; } catch {} }
+  spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
+  const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
+  if (r?.ok) { setTimeout(pollNow, 300); return true; }
+  if (r?.opened) { toast(r.error); setTimeout(pollNow, 300); return true; }
+  if (r?.noApp) spFailed = true; // Spotify 앱이 없으면 이번에는 YouTube·미리듣기로
+  toast(`${r?.error || 'Spotify에서 틀지 못했어요'} · ${ytKey() && !spFailed ? '' : '미리듣기로 들려 드려요'}`.replace(/ · $/, ''));
+  if (spFailed && ytKey()) return playOnYouTube(t);
+  return false;
+}
+const tnorm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const sameSong = (a, b) => { const x = tnorm(a), y = tnorm(b); return !!x && !!y && (x.includes(y.slice(0, 10)) || y.includes(x.slice(0, 10))); };
+function spotifyWatch(now) {
+  const want = P.ext?.title;
+  if (!want) return;
+  if (now && sameSong(now.title, want)) {
+    spWatch.seen = true;
+    const rem = (now.duration || 0) - (now.progress || 0);
+    if (now.playing && now.duration && rem < 2500 && spWatch.adv !== want) { // 곡이 끝나면 덕질로그 목록의 다음 곡
+      spWatch.adv = want;
+      setTimeout(() => { if (P.ext?.title === want && P.engine === 'spotify') advance(); }, Math.max(0, rem - 400));
+    }
+  } else if (now?.playing && spWatch.seen && spWatch.adv !== want && Date.now() - spWatch.at > 6000) {
+    P.ext = null; redraw(); // Spotify에서 직접 다른 곡을 틀었어요 → 그 곡을 따라가요
+  }
+}
+// YouTube에서 곡 찾기 (곡마다 한 번만 찾고 기억해요)
+const YT_CACHE_KEY = 'yt-find';
+const ytCache = () => { try { return JSON.parse(localStorage.getItem(YT_CACHE_KEY) || '{}'); } catch { return {}; } };
+const ytCk = (t) => `${tnorm(t.title)}|${tnorm(t.artist)}`;
+function ytForget(t) { const c = ytCache(); c[ytCk(t)] = null; try { localStorage.setItem(YT_CACHE_KEY, JSON.stringify(c)); } catch {} }
+let ytQuotaUntil = 0;
+async function youtubeFind(t) {
+  const c = ytCache(), k = ytCk(t);
+  if (k in c) return c[k];
+  const key = ytKey();
+  if (!key || Date.now() < ytQuotaUntil) return null;
+  let items = [];
+  try {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${new URLSearchParams({ part: 'snippet', type: 'video', maxResults: '6', videoEmbeddable: 'true', videoCategoryId: '10', q: `${t.artist || ''} ${t.title}`.trim(), key })}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { if (r.status === 403) ytQuotaUntil = Date.now() + 3600e3; console.warn('YouTube 검색 실패', j.error?.message); return null; }
+    items = j.items || [];
+  } catch { return null; }
+  const T = t.title.toLowerCase();
+  const score = (it) => {
+    const ti = (it.snippet?.title || '').toLowerCase(), ch = (it.snippet?.channelTitle || '').toLowerCase();
+    let v = 0;
+    if (ch.endsWith('- topic')) v += 4; // 음원만 있는 공식 채널
+    if (/official (audio|music video|mv)|m\/v|\bmv\b|audio/.test(ti)) v += 2;
+    if (ti.includes(T)) v += 2;
+    if (/live|cover|reaction|teaser|fancam|직캠|교차|stage|무대|hour|1시간|lyrics|가사|remix|sped|slowed|instrumental|karaoke|안무|dance practice/.test(ti)) v -= 4;
+    return v;
+  };
+  const best = items.slice().sort((a, b) => score(b) - score(a))[0];
+  const id = best?.id?.videoId || null;
+  c[k] = id;
+  const keys = Object.keys(c); if (keys.length > 800) keys.slice(0, 200).forEach((x) => delete c[x]);
+  try { localStorage.setItem(YT_CACHE_KEY, JSON.stringify(c)); } catch {}
+  return id;
+}
+async function playOnYouTube(t) {
+  const id = t.youtube || await youtubeFind(t);
+  if (!id) return false;
+  if (!t.cover) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.cover = m.cover; } catch {} }
+  P.engine = 'youtube';
+  await ytPlay({ title: t.title, artist: t.artist, cover: t.cover, youtube: id, link: `https://www.youtube.com/watch?v=${id}`, ctx: true });
+  return true;
+}
+
 // ───────────── 한 번에 한 곡만 ─────────────
 // 여러 창(노트북 앱의 바탕화면·꾸미기·메인 창, 브라우저 탭)이 플레이어 하나를 같이 써요:
 // 어느 창에서 틀면 다른 창의 소리는 멈추고, 모든 창에 '지금 나오는 곡'이 똑같이 보여요.
 const PB = (() => { try { return new BroadcastChannel('fandom-player'); } catch { return null; } })();
 const WID = Math.random().toString(36).slice(2);
 let REMOTE_NOW = null;
-const localNow = () => YTP.track || P.now;
+const localNow = () => YTP.track || P.now || P.ext;
+const ctxOn = () => !!(P.now || P.ext);
 // 노트북 앱: 소리는 딱 한 창에서만 — 살아있는 바탕화면 창 (꺼져 있으면 메인 창). 꾸미기 창은 절대 소리를 내지 않아요.
 function soundTarget() {
   if (!window.fandomDesktop || IS_WALLPAPER) return null;
@@ -1217,7 +1337,7 @@ function soundTarget() {
   return live ? 'wallpaper' : null;
 }
 const toWall = () => !!soundTarget();
-function pbClaimed() { if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); redraw(); } if (YTP.track) ytStop(); }
+function pbClaimed() { if (P.now) { P.audio.pause(); Object.assign(P, { now: null, playing: false }); showNowBar(); redraw(); } if (YTP.track) ytStop(); P.ext = null; }
 function pbSend(m) { try { PB?.postMessage({ ...m, from: WID }); } catch {} }
 function pbClaim() {
   REMOTE_NOW = null; pbSend({ t: 'claim' });
@@ -1282,7 +1402,7 @@ function playUpNext() {
   const t = UPNEXT.shift();
   if (!t) return false;
   if (t.youtube) { ytPlay(t); return true; }
-  if (P.now && P.from !== 'queue') { const list = P.list.slice(); list.splice(P.i + 1, 0, t); playAt(list, P.i + 1, P.from); }
+  if (ctxOn() && P.from !== 'queue') { const list = P.list.slice(); list.splice(P.i + 1, 0, t); playAt(list, P.i + 1, P.from); }
   else playAt([t], 0, P.from === 'queue' ? 'queue' : 'song');
   return true;
 }
@@ -1290,6 +1410,7 @@ function playUpNext() {
 // 노트북 앱: Spotify 등에서 나오던 곡은 멈추고 여기서 고른 곡 틀기 (소리 겹치지 않게)
 let pausedOtherAt = 0;
 function pauseOtherApp() {
+  if (playEngine() === 'spotify') return; // Spotify 앱으로 듣는 중이면 멈추지 않기
   if (EXT?.playing && DESKTOP_SOURCES.includes(EXT.source) && window.fandomDesktop?.spotifyControl) {
     window.fandomDesktop.spotifyControl('toggle').catch?.(() => {});
     pausedOtherAt = Date.now();
@@ -1382,7 +1503,7 @@ function playQueueAt(i, pid) {
 function queueStep(d) { if (Q.on) playQueueAt(Q.i + d, Q.pid); }
 function queueIndexNow() {
   const n = currentNow(), pl = Q.pid && plById(Q.pid)?.tracks;
-  return Q.on && n && pl?.[Q.i] && n.title === pl[Q.i].title ? Q.i : -1;
+  return Q.on && n && pl?.[Q.i] && sameSong(n.title, pl[Q.i].title) ? Q.i : -1;
 }
 
 // ───────────── AI 추천 (따로 고른 재생목록이 없을 때) ─────────────
@@ -1468,7 +1589,7 @@ async function fillRadio(seed) {
   if (radioBusy) return;
   radioBusy = true;
   try {
-    const recs = await recommend(seed || P.now, 12, P.list);
+    const recs = await recommend(seed || P.now || P.ext, 12, P.list);
     if (P.from === 'ai' && recs.length) {
       if (P.i > 30) { P.list = P.list.slice(P.i - 5); P.i = 5; } // 오래 들어도 목록이 너무 길어지지 않게
       P.list = [...P.list, ...recs]; redraw(); pbState();
@@ -1480,7 +1601,7 @@ async function fillRadio(seed) {
 const FROM_LABEL = { top: '많이 들은 곡', song: '선택한 곡', album: '앨범', ai: '비슷한 곡 자동 재생', queue: '재생목록' };
 function queueLabel() {
   if (queueIndexNow() >= 0) return `재생목록 · ${plById(Q.pid)?.name || ''}`;
-  if (P.now) return FROM_LABEL[P.from] || '재생 중';
+  if (ctxOn()) return FROM_LABEL[P.from] || '재생 중';
   if (YTP.track) return 'YouTube';
   if (EXT) return EXT.source?.startsWith('spotify') ? 'Spotify' : '다른 앱';
   return null;
@@ -1492,9 +1613,9 @@ function upcoming() {
   if (qi >= 0) {
     const pl = playlist(Q.pid);
     for (let s = 1; s < pl.length; s++) { const j = (qi + s) % pl.length; out.push({ t: pl[j], key: `q${j}`, kind: 'pl' }); }
-  } else if (P.now && P.from === 'ai') { // 추천은 돌아가지 않고 앞으로만
+  } else if (ctxOn() && P.from === 'ai') { // 추천은 돌아가지 않고 앞으로만
     for (let j = P.i + 1; j < P.list.length; j++) out.push({ t: P.list[j], key: `p${j}`, kind: 'ctx' });
-  } else if (P.now && P.list.length > 1) {
+  } else if (ctxOn() && P.list.length > 1) {
     for (let s = 1; s < P.list.length; s++) { const j = (P.i + s) % P.list.length; out.push({ t: P.list[j], key: `p${j}`, kind: 'ctx' }); }
   }
   return out.slice(0, 30);
@@ -1502,7 +1623,7 @@ function upcoming() {
 function queueInfo() {
   if (!localNow()) { const r = remoteNow(); if (r?.queue) return r.queue; }
   const items = upcoming().map(({ t, key, kind }) => ({ title: t.title, artist: t.artist || '', cover: t.cover || null, key, kind }));
-  return { label: queueLabel(), items, waiting: !localNow() && !!EXT && UPNEXT.length > 0 };
+  return { label: queueLabel(), items, ctx: ctxOn(), engine: ctxOn() ? P.engine : null, waiting: !localNow() && !!EXT && UPNEXT.length > 0 };
 }
 // key = "u0|제목" 처럼 제목까지 맞는지 확인 (다른 창에서 누르는 사이에 목록이 바뀌어도 엉뚱한 곡을 빼지 않게)
 function findQueueItem(key) {
@@ -2079,7 +2200,45 @@ async function renderSettings() {
   $('#nick-input').value = me.display_name || '';
   renderInstall();
   renderDeskPanel();
+  renderPlayPanel();
 }
+// 전곡으로 듣기 설정
+function renderPlayPanel() {
+  const pref = PLAY_PREF(), desk = !!window.fandomDesktop?.spotifyPlay;
+  $$('#play-engine button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.e === pref);
+    b.disabled = b.dataset.e === 'spotify' && !desk;
+    b.onclick = () => { try { localStorage.setItem('play-engine', b.dataset.e); } catch {} spFailed = false; renderPlayPanel(); toast(`${b.textContent}(으)로 들을게요`); };
+  });
+  const eng = playEngine();
+  $('#play-now').innerHTML = {
+    spotify: '지금: <b>Spotify 앱</b>으로 전곡 재생 — 이 노트북의 Spotify 앱이 노래를 틀어요 (무료 계정은 광고가 나와요). 덕질로그의 재생목록·다음 곡·버튼은 그대로 써요.',
+    youtube: '지금: <b>YouTube</b>로 전곡 재생 — 작은 영상 창이 같이 떠요.',
+    preview: `지금: <b>30초 미리듣기</b>${desk ? '' : ' — 노트북 앱에서는 Spotify 앱으로, 아래에 YouTube 키를 넣으면 어디서나 전곡으로 들을 수 있어요'}`,
+  }[eng];
+  const k = ytKey(), own = (() => { try { return localStorage.getItem('yt-key') || ''; } catch { return ''; } })();
+  $('#yt-key').value = own;
+  $('#yt-key-state').textContent = own ? '이 기기에 저장된 키를 써요' : k ? '기본 키를 쓰고 있어요' : '';
+}
+$('#yt-key-save').onclick = async () => {
+  const v = $('#yt-key').value.trim();
+  const st = $('#yt-key-state');
+  if (!v) { try { localStorage.removeItem('yt-key'); } catch {} renderPlayPanel(); return toast('키를 지웠어요'); }
+  st.textContent = '키를 확인하는 중…';
+  try {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${new URLSearchParams({ part: 'id', type: 'video', maxResults: '1', q: 'fromis_9', key: v })}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const why = j.error?.errors?.[0]?.reason || '';
+      st.textContent = why === 'quotaExceeded' ? '오늘 쓸 수 있는 양을 다 썼어요. 내일 다시 돼요 (키는 저장했어요)'
+        : /referer|blocked|forbidden/i.test(`${why} ${j.error?.message}`) ? '키 제한 설정에 이 주소가 빠져 있어요. 받는 법 4번을 확인해 주세요'
+        : '키가 맞지 않아요. 다시 복사해 주세요';
+      if (why !== 'quotaExceeded') return;
+    }
+    localStorage.setItem('yt-key', v); ytQuotaUntil = 0;
+    renderPlayPanel(); toast('YouTube 키를 저장했어요. 이제 전곡으로 들을 수 있어요');
+  } catch { st.textContent = '인터넷 연결을 확인해 주세요'; }
+};
 const disconnect = (p, name) => async () => {
   if (!confirm(`${name} 연결을 해제할까요? (이미 가져온 기록은 남아요)`)) return;
   await api(`/api/integrations/${p}`, { method: 'DELETE' });

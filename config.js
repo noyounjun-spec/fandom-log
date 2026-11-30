@@ -10,6 +10,9 @@ window.FANDOM_CONFIG = {
 
   // Last.fm API 키 (https://www.last.fm/api/account/create)
   lastfmApiKey: '6e131dadeb3f4749e6cda002302a3121',
+  // YouTube API 키 (전곡 재생용, 없으면 비워 두세요). 설정 → 전곡으로 듣기에서 기기마다 넣을 수도 있어요.
+  // 공개되는 키라서 Google Cloud에서 웹사이트 제한(https://noyounjun-spec.github.io/*)을 꼭 걸어 주세요.
+  youtubeApiKey: '',
 
   // 노트북 앱 설치 파일 (GitHub Releases에 자동으로 올라가요)
   desktopDownload: {

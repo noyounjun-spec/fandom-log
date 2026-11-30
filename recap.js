@@ -118,7 +118,10 @@
         const name = now ? now.title : (song?.title || '들을 노래를 골라 보세요');
         const artist = now ? now.artist : (song?.sub || '검색하거나 재생목록에서 골라요');
         const qu = ctx.queue || { items: [] };
-        const kicker = now ? (now.source === 'preview' && qu.label ? qu.label : SRC[now.source] || qu.label || '재생 중') : (W.song?.title ? '올해의 노래' : '');
+        const ENG = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
+        const nz = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        const same = (a, b) => !!nz(a) && nz(a) === nz(b);
+        const kicker = now ? (qu.ctx && qu.label ? `${qu.label}${qu.engine ? ` · ${ENG[qu.engine]}` : ''}` : SRC[now.source] || qu.label || '재생 중') : (W.song?.title ? '올해의 노래' : '');
         const fmt = (ms) => { const x = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(x / 60)}:${two(x % 60)}`; };
         const pct = now?.duration ? Math.min(100, (now.progress / now.duration) * 100) : 0;
         const pls = ctx.S.playlists || [];
@@ -135,12 +138,12 @@
             <span class="tt">${esc(t.title)}<small>${esc(t.artist || '')}</small></span>${right}${del}</li>`;
         const numbered = (html, n) => html.replace('<b></b>', `<b>${n}</b>`);
         const delBtn = (a, i, title) => `<span class="q-del" data-act="${a}" data-i="${esc(i)}" title="${title}">${ICON.x}</span>`;
-        const rows = pl.slice(0, maxRows).map((t, i) => numbered(row({ act: 'pl-play', i: `${act.id}:${i}`, t, on: now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && now.title === t.title)), del: delBtn('pl-del', `${act.id}:${i}`, '이 재생목록에서 빼기') }), i + 1)).join('');
+        const rows = pl.slice(0, maxRows).map((t, i) => numbered(row({ act: 'pl-play', i: `${act.id}:${i}`, t, on: now && (ctx.queueIndex === i || (ctx.queueIndex < 0 && same(now.title, t.title))), del: delBtn('pl-del', `${act.id}:${i}`, '이 재생목록에서 빼기') }), i + 1)).join('');
         const more = pl.length > maxRows ? `<li class="pl-more" data-act="pl-edit">${pl.length - maxRows}곡 더 보기</li>` : '';
         const qRows = qu.items.slice(0, maxRows).map((q) => numbered(row({ act: 'q-play', i: `${q.key}|${q.title}`, t: q, on: false, del: delBtn('q-del', `${q.key}|${q.title}`, '대기열에서 빼기') }).replace('sp-row', 'sp-row q-row'), '')).join('');
         const qMore = qu.items.length > maxRows ? `<li class="pl-more" data-act="tab-q">${qu.items.length - maxRows}곡 더</li>` : '';
         const top = (ctx.D.playlist || []).filter((t) => t.n).slice(0, maxRows);
-        const topRows = top.map((t, i) => numbered(row({ act: 'top-play', i, t, on: now && now.title === t.title, right: `<span class="n">${t.n}회</span>` }), i + 1)).join('');
+        const topRows = top.map((t, i) => numbered(row({ act: 'top-play', i, t, on: now && same(now.title, t.title), right: `<span class="n">${t.n}회</span>` }), i + 1)).join('');
         const chip = (k, label) => `<span class="pl-tab sp-chip ${tab === k ? 'on' : ''}" data-act="tab-${k}">${label}</span>`;
         return `<div class="w w-album w-music sp ${now ? 'is-playing' : ''}" data-w="album" ${area}>
           <div class="mu-head">
