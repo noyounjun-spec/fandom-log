@@ -422,6 +422,7 @@ function updateProgress() {
     $$('[data-np-bar]').forEach((i) => (i.style.width = `${Math.min(100, (n.progress / n.duration) * 100)}%`));
     $$('[data-np-el]').forEach((e) => (e.textContent = fmt(n.progress)));
     $$('[data-np-rem]').forEach((e) => (e.textContent = `-${fmt(n.duration - n.progress)}`));
+    $$('[data-np-total]').forEach((e) => (e.textContent = fmt(n.duration)));
   }
   if (!P.now) return;
   const pct = P.audio.duration ? (P.audio.currentTime / P.audio.duration) * 100 : 0;
@@ -436,6 +437,13 @@ function setMediaSession(t) {
   navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
 }
 // 화면 아래 '지금 재생 중' 막대 — 다른 탭에서도 계속 들을 수 있음
+const NP_ICO = {
+  play: '<svg viewBox="0 0 16 16"><path d="M4.5 2.4v11.2a.6.6 0 0 0 .9.52l9.7-5.6a.6.6 0 0 0 0-1.04L5.4 1.88a.6.6 0 0 0-.9.52z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 16 16"><rect x="3.5" y="2" width="3" height="12" rx=".7" fill="currentColor"/><rect x="9.5" y="2" width="3" height="12" rx=".7" fill="currentColor"/></svg>',
+  prev: '<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="1.8" height="11" rx=".6" fill="currentColor"/><path d="M13.5 3.1v9.8a.6.6 0 0 1-.92.5L5.4 8.5a.6.6 0 0 1 0-1l7.18-4.9a.6.6 0 0 1 .92.5z" fill="currentColor"/></svg>',
+  next: '<svg viewBox="0 0 16 16"><rect x="11.7" y="2.5" width="1.8" height="11" rx=".6" fill="currentColor"/><path d="M2.5 3.1v9.8a.6.6 0 0 0 .92.5l7.18-4.9a.6.6 0 0 0 0-1L3.42 2.6a.6.6 0 0 0-.92.5z" fill="currentColor"/></svg>',
+  x: '<svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+};
 function showNowBar() {
   const bar = $('#np-bar');
   bar.classList.toggle('hidden', !P.now || view === 'live');
@@ -444,9 +452,9 @@ function showNowBar() {
   const t = P.now;
   const cover = t.cover ? Recap.imgUrl({ cover: t.cover }) : '';
   bar.innerHTML = `<div class="np-cover" style="${cover ? `background-image:url('${esc(cover)}')` : ''}"></div>
-    <div class="np-body"><b>${esc(t.title)}</b><span>${esc(t.artist || '')} · 30초 미리듣기</span><div class="np-prog"><i></i></div></div>
-    <button data-np="prev" aria-label="이전 곡">◀◀</button><button data-np="toggle" aria-label="재생/일시정지">${P.playing ? '❚❚' : '▶'}</button><button data-np="next" aria-label="다음 곡">▶▶</button>
-    <button data-np="full" class="np-full">전체 듣기</button><button data-np="stop" aria-label="닫기">✕</button>`;
+    <div class="np-body"><b>${esc(t.title)}</b><span>${esc(t.artist || '')}</span><div class="np-prog"><i></i></div></div>
+    <button data-np="prev" aria-label="이전 곡">${NP_ICO.prev}</button><button data-np="toggle" class="np-tg" aria-label="재생/일시정지">${P.playing ? NP_ICO.pause : NP_ICO.play}</button><button data-np="next" aria-label="다음 곡">${NP_ICO.next}</button>
+    <button data-np="full" class="np-full" title="음악 앱에서 전체 곡 듣기">전체 곡</button><button data-np="stop" aria-label="닫기">${NP_ICO.x}</button>`;
   updateProgress();
 }
 $('#np-bar').onclick = (e) => {
@@ -542,7 +550,7 @@ function handleAct(a, i) {
     p.tracks.splice(k, 1);
     if (Q.on && Q.pid === pid && k < Q.i) Q.i--;
     saveSettings(); redraw(); pbState(true);
-    return toast(`'${t.title}'을(를) '${p.name}'에서 뺐어요`);
+    return toast(`'${p.name}'에서 뺐어요`);
   }
   if (a === 'add-now') return openSongChooser('', { mode: 'add' });
   if (a === 'folder') return openFolderAt(Number(i));
@@ -1251,7 +1259,7 @@ let remoteWasOn = false;
 setInterval(() => { const on = !!remoteNow(); if (remoteWasOn && !on) redraw(); remoteWasOn = on; }, 2000); // 틀던 창이 닫히면
 
 function playTopTrack(t) {
-  toast(`♪ '${t.title}' 트는 중…`);
+
   if (t.youtube) return startTrack(t);
   if (YTP.track) ytStop();
   const list = topList();
@@ -1346,11 +1354,11 @@ const sameTrack = (a, b) => a && b && a.title === b.title && (a.artist || '') ==
 function addToPlaylist(t, pid) {
   if (!t?.title) return;
   const p = (pid && plById(pid)) || activePl();
-  if (p.tracks.some((x) => sameTrack(x, t))) return toast(`'${t.title}'은(는) 이미 '${p.name}'에 있어요`);
+  if (p.tracks.some((x) => sameTrack(x, t))) return toast(`이미 '${p.name}'에 있는 곡이에요`);
   p.tracks.push({ title: t.title, artist: t.artist || t.sub || '', cover: t.cover || null, youtube: t.youtube || null, preview: t.preview || null, link: t.link || null, plays: 0 });
   S.activePl = p.id; S.musicTab = 'pl';
   saveSettings(); redraw(); pbState();
-  toast(`📃 '${p.name}'에 '${t.title}'을(를) 담았어요`);
+  toast(`'${p.name}'에 추가했어요`);
 }
 function newPlaylist(name) {
   const p = { id: `pl${Date.now().toString(36)}`, name: (name || '').trim() || `재생목록 ${playlists().length + 1}`, tracks: [] };
@@ -1451,9 +1459,9 @@ async function startRadio(seed) {
     else if (!P.now && recs.length) playAt(recs, 0, 'ai'); // 고른 곡 미리듣기가 없으면 추천부터
     return;
   }
-  toast('✨ 비슷한 노래를 찾는 중…');
+  toast('비슷한 곡을 찾고 있어요');
   const recs = await recommend(seed, 12);
-  if (!recs.length) return toast('추천 곡을 찾지 못했어요. 노래를 하나 골라 주세요');
+  if (!recs.length) return toast('이어서 들을 곡을 찾지 못했어요. 노래를 하나 골라 주세요');
   playAt(recs, 0, 'ai');
 }
 async function fillRadio(seed) {
@@ -1469,12 +1477,12 @@ async function fillRadio(seed) {
 }
 
 // ───────────── 지금 재생목록 · 다음 곡 (구별해서 보여 주고, 빼기) ─────────────
-const FROM_LABEL = { top: '🔥 많이 들은 순', song: '🎵 고른 곡', album: '💿 앨범', ai: '✨ AI 추천' };
+const FROM_LABEL = { top: '많이 들은 곡', song: '선택한 곡', album: '앨범', ai: '비슷한 곡 자동 재생', queue: '재생목록' };
 function queueLabel() {
-  if (queueIndexNow() >= 0) return `📃 ${plById(Q.pid)?.name || '재생목록'}`;
-  if (P.now) return FROM_LABEL[P.from] || '지금 재생';
-  if (YTP.track) return '▶ 유튜브';
-  if (EXT) return EXT.source?.startsWith('spotify') ? '🎧 Spotify' : '🎧 다른 앱';
+  if (queueIndexNow() >= 0) return `재생목록 · ${plById(Q.pid)?.name || ''}`;
+  if (P.now) return FROM_LABEL[P.from] || '재생 중';
+  if (YTP.track) return 'YouTube';
+  if (EXT) return EXT.source?.startsWith('spotify') ? 'Spotify' : '다른 앱';
   return null;
 }
 // 다음에 나올 곡들 (순서 그대로): 담은 곡 → 지금 목록의 나머지
@@ -1510,7 +1518,7 @@ function queueRemove(key) {
   if (it.kind === 'up') UPNEXT.splice(j, 1);
   else if (it.kind === 'pl') { playlist(Q.pid).splice(j, 1); if (j < Q.i) Q.i--; saveSettings(); }
   else { P.list = P.list.slice(); P.list.splice(j, 1); if (j < P.i) P.i--; }
-  toast(it.kind === 'pl' ? `'${it.t.title}'을(를) '${plById(Q.pid)?.name}'에서 뺐어요` : `'${it.t.title}'을(를) 다음 곡에서 뺐어요`);
+  toast(it.kind === 'pl' ? `'${plById(Q.pid)?.name}'에서 뺐어요` : '대기열에서 뺐어요');
   redraw(); pbState(true);
 }
 function queuePlay(key) {
@@ -1559,7 +1567,7 @@ function editPlaylist(pid) {
     $('[data-add]', box).onclick = () => { closeSheet(); setTimeout(() => openSongChooser('', { mode: 'add', pid: p.id }), 120); };
   };
   draw();
-  openSheet(`📃 ${p.name}`, box);
+  openSheet(p.name, box);
 }
 // 내 재생목록들: 고르기·재생·이름 바꾸기·지우기·새로 만들기
 function openPlaylists() {
@@ -1568,19 +1576,23 @@ function openPlaylists() {
   const draw = () => {
     const pls = playlists(), act = activePl().id;
     box.innerHTML = `<div class="pls">${pls.map((p) => {
-      const cv = p.tracks.find((t) => t.cover)?.cover;
+      const cvs = [...new Set(p.tracks.map((t) => t.cover).filter(Boolean))].slice(0, 4);
+      const art = cvs.length >= 4 ? `<span class="pls-art grid">${cvs.map((c) => `<i style="background-image:url('${esc(c)}')"></i>`).join('')}</span>`
+        : `<span class="pls-art" style="${cvs[0] ? `background-image:url('${esc(cvs[0])}')` : ''}">${cvs[0] ? '' : '♪'}</span>`;
       const on = Q.on && Q.pid === p.id && queueIndexNow() >= 0;
       return `<div class="pls-row ${p.id === act ? 'on' : ''}">
-        <button type="button" class="pls-main" data-sel="${esc(p.id)}"><span class="sl-cover" style="${cv ? `background-image:url('${esc(cv)}')` : ''}">${cv ? '' : '📃'}</span>
-          <span class="sl-body"><b>${esc(p.name)}${on ? ' <em class="q-badge">재생 중</em>' : ''}</b><small>${p.tracks.length}곡${p.id === act ? ' · 위젯에 보이는 중' : ''}</small></span></button>
-        <button type="button" class="pls-play" data-play="${esc(p.id)}" aria-label="재생" ${p.tracks.length ? '' : 'disabled'}>▶</button>
-        <button type="button" data-edit="${esc(p.id)}" aria-label="곡 편집">✎</button>
-        <button type="button" data-ren="${esc(p.id)}" aria-label="이름 바꾸기">Aa</button>
-        <button type="button" data-rm="${esc(p.id)}" aria-label="지우기" ${pls.length > 1 ? '' : 'disabled'}>🗑</button></div>`;
+        <button type="button" class="pls-main" data-sel="${esc(p.id)}">${art}
+          <span class="sl-body"><b class="${on ? 'now' : ''}">${esc(p.name)}</b><small>재생목록 · ${p.tracks.length}곡${on ? ' · 재생 중' : ''}</small></span></button>
+        <button type="button" class="pls-play" data-play="${esc(p.id)}" title="재생" ${p.tracks.length ? '' : 'disabled'}>${ROW_ICO.play}</button>
+        <button type="button" class="pls-more" data-more="${esc(p.id)}" title="더 보기">⋯</button>
+        <div class="pls-acts hidden" data-acts="${esc(p.id)}">
+          <button type="button" data-edit="${esc(p.id)}">곡 편집</button><button type="button" data-ren="${esc(p.id)}">이름 바꾸기</button>
+          <button type="button" class="warn" data-rm="${esc(p.id)}" ${pls.length > 1 ? '' : 'disabled'}>삭제</button></div></div>`;
     }).join('')}</div>
-      <div class="copy-row"><input data-name placeholder="새 재생목록 이름 (예: 드라이브할 때)" maxlength="24"><button class="btn small" data-new>＋ 만들기</button></div>
-      <p class="hint" style="margin:0">재생목록을 누르면 위젯에 그 목록이 보여요. ▶를 누르면 처음부터 들어요. 아무 목록도 틀지 않으면 ✨ AI 추천이 이어서 나와요.</p>
-      <button class="btn ghost" data-radio>✨ AI 추천으로 듣기</button>`;
+      <div class="copy-row"><input data-name placeholder="새 재생목록 이름" maxlength="24"><button class="btn small" data-new>만들기</button></div>
+      <button class="btn ghost" data-radio>비슷한 곡 자동 재생</button>
+      <p class="hint" style="margin:0;text-align:center">재생목록을 고르지 않고 재생하면, 들은 곡과 비슷한 곡이 이어서 나와요.</p>`;
+    $$('[data-more]', box).forEach((b) => b.onclick = () => $(`[data-acts="${b.dataset.more}"]`, box).classList.toggle('hidden'));
     $$('[data-sel]', box).forEach((b) => b.onclick = () => { S.activePl = b.dataset.sel; S.musicTab = 'pl'; saveSettings(); redraw(); draw(); });
     $$('[data-play]', box).forEach((b) => b.onclick = () => { S.activePl = b.dataset.play; S.musicTab = 'pl'; saveSettings(); redraw(); closeSheet(); handleAct('pl-play', `${b.dataset.play}:0`); });
     $$('[data-edit]', box).forEach((b) => b.onclick = () => { closeSheet(); setTimeout(() => editPlaylist(b.dataset.edit), 120); });
@@ -1594,19 +1606,19 @@ function openPlaylists() {
     $$('[data-rm]', box).forEach((b) => b.onclick = () => {
       const p = plById(b.dataset.rm);
       if (!p || playlists().length < 2) return;
-      if (b.dataset.sure !== '1' && p.tracks.length) { b.dataset.sure = '1'; b.textContent = '정말?'; b.classList.add('danger'); return; } // 한 번 더 누르면 지워요
+      if (b.dataset.sure !== '1' && p.tracks.length) { b.dataset.sure = '1'; b.textContent = `${p.tracks.length}곡이 들어 있어요. 한 번 더 누르면 삭제`; return; } // 한 번 더 누르면 지워요
       S.playlists = playlists().filter((x) => x !== p);
       if (Q.pid === p.id) Q.on = false;
       if (S.activePl === p.id) S.activePl = S.playlists[0].id;
       saveSettings(); redraw(); draw();
     });
-    const mk = () => { const inp = $('[data-name]', box); newPlaylist(inp.value); toast('📃 새 재생목록을 만들었어요'); draw(); };
+    const mk = () => { const inp = $('[data-name]', box); newPlaylist(inp.value); toast('재생목록을 만들었어요'); draw(); };
     $('[data-new]', box).onclick = mk;
     $('[data-name]', box).onkeydown = (e) => { if (e.key === 'Enter') mk(); };
     $('[data-radio]', box).onclick = () => { closeSheet(); pauseOtherApp(); startRadio(null); };
   };
   draw();
-  openSheet('📃 내 재생목록', box);
+  openSheet('내 라이브러리', box);
 }
 
 // ═════════════ 내 폴더 (노트북 앱에서 누르면 폴더가 열려요) ═════════════
@@ -1656,8 +1668,13 @@ function setSongFromTrack(t, { toMusic = true } = {}) {
   saveSettings(); redraw();
   toast(`'${t.title}'(으)로 바꿨어요 🎵`);
 }
-const songRow = (t, i) => `<button data-i="${i}"><span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
-  <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.n ? ` · ${t.n}번 들음` : t.album ? ` · ${esc(t.album)}` : ''}</small></span><span class="sl-pick">선택</span></button>`;
+const SEARCH_ICO = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const ROW_ICO = {
+  add: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v6M5 8h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  play: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10a.5.5 0 0 0 .77.42l7.6-5a.5.5 0 0 0 0-.84l-7.6-5A.5.5 0 0 0 5 3z" fill="currentColor"/></svg>',
+};
+const songRow = (t, i, mode) => `<button data-i="${i}"><span class="sl-cover" style="${t.cover ? `background-image:url('${esc(t.cover)}')` : ''}">${t.cover ? '' : '♪'}</span>
+  <span class="sl-body"><b>${esc(t.title)}</b><small>${esc(t.artist || '')}${t.n ? ` · ${t.n}번 들음` : t.album ? ` · ${esc(t.album)}` : ''}</small></span><span class="sl-pick" title="${mode === 'add' ? '추가' : '재생'}">${mode === 'add' ? ROW_ICO.add : typeof mode === 'string' ? ROW_ICO.play : '선택'}</span></button>`;
 
 // 고른 곡: '올해의 노래'로 하고 바로 재생, 또는 플레이리스트에 담기
 function picked(t, mode, pid) {
@@ -1679,20 +1696,22 @@ function openSongChooser(query = '', { mode = 'song', pid = null } = {}) {
   box.style.cssText = 'display:grid;gap:14px';
   const connected = me.integrations.spotify || me.integrations.lastfm;
   const recent = (R?.playlist || []).slice(0, 6);
+  box.className = 'sp-sheet';
   box.innerHTML = `
-    <div class="field"><span>🔗 음악 사이트 · 유튜브에서 고르기</span>
-      <div class="site-row">${MUSIC_SITES.map(([n, u, c], i) => `<button data-site="${i}" style="--c:${c}">${n}</button>`).join('')}</div>
-      <p class="hint" style="margin:2px 0 0">사이트에서 노래를 고르고 <b>공유 → 링크 복사</b> 후 돌아와 아래에 붙여 넣으세요. (안드로이드는 <b>공유 → 덕질로그</b>를 누르면 바로 돼요)</p>
-      <div class="copy-row"><input data-link placeholder="링크 붙여넣기 (유튜브, 멜론, Spotify…)" inputmode="url"><button class="btn small" data-paste>📋 붙여넣기</button></div>
-    </div>
-    <button class="btn spotify" data-app>🎧 Spotify에서 틀고 돌아오기</button>
-    <p class="hint" style="margin:-6px 0 0">${window.fandomDesktop ? 'Spotify 앱에서 노래를 틀면 바로 알아채요.' : connected ? 'Spotify에서 노래를 틀고 돌아오면 그 노래로 바뀌어요 (Last.fm 연결).' : '설정에서 Last.fm을 연결하면, Spotify에서 노래를 틀고 돌아오기만 해도 바뀌어요.'}</p>
-    ${mode === 'add' ? `<div class="field"><span>📃 담을 재생목록</span><div class="pl-pick-row" data-pltarget></div></div>` : ''}
-    ${nowT?.title && mode !== 'next' ? `<div class="field"><span>지금 재생 중${mode === 'add' ? ' — 눌러서 담기' : ''}</span><div class="song-list" data-list="now">${songRow(nowT, 0)}</div></div>` : ''}
-    <div class="field"><span>노래 검색</span><div class="copy-row"><input type="search" placeholder="노래 제목이나 가수" value="${esc(query)}" enterkeyhint="search"><button class="btn small" data-search>검색</button></div></div>
+    <label class="sp-search">${SEARCH_ICO}<input type="search" placeholder="노래, 가수 검색" value="${esc(query)}" enterkeyhint="search" autocomplete="off"><button type="button" class="sp-go" data-search>검색</button></label>
+    ${mode === 'add' ? `<div class="sp-sec"><h4>추가할 재생목록</h4><div class="pl-pick-row" data-pltarget></div></div>` : ''}
+    ${nowT?.title ? `<div class="sp-sec"><h4>지금 재생 중</h4><div class="song-list" data-list="now">${songRow(nowT, 0, mode)}</div></div>` : ''}
     <div class="song-list" data-list="search"></div>
-    ${recent.length ? `<div class="field"><span>내가 많이 들은 노래</span><div class="song-list" data-list="recent">${recent.map(songRow).join('')}</div></div>` : ''}
-    <button class="btn ghost" data-edit>글자·사진 직접 바꾸기</button>`;
+    ${recent.length ? `<div class="sp-sec" data-recent><h4>자주 들은 곡</h4><div class="song-list" data-list="recent">${recent.map((t, i) => songRow(t, i, mode)).join('')}</div></div>` : ''}
+    <details class="sp-more"><summary>다른 곳에서 가져오기</summary>
+      <div class="sp-more-in">
+        <div class="site-row">${MUSIC_SITES.map(([n, u, c], i) => `<button data-site="${i}" style="--c:${c}">${n}</button>`).join('')}</div>
+        <p class="hint" style="margin:0">사이트에서 노래의 <b>공유 → 링크 복사</b>를 누른 뒤 아래에 붙여 넣으세요.</p>
+        <div class="copy-row"><input data-link placeholder="유튜브·멜론·Spotify 링크" inputmode="url"><button class="btn small" data-paste>붙여넣기</button></div>
+        <button class="btn spotify" data-app>Spotify에서 틀고 돌아오기</button>
+        <p class="hint" style="margin:0">${window.fandomDesktop ? 'Spotify 앱에서 노래를 틀면 바로 알아채요.' : connected ? 'Spotify에서 노래를 틀고 돌아오면 그 노래로 바뀌어요.' : '설정에서 Last.fm을 연결하면 Spotify에서 튼 노래를 알아채요.'}</p>
+        ${mode === 'song' ? '<button class="btn ghost" data-edit>올해의 노래 글자·사진 바꾸기</button>' : ''}
+      </div></details>`;
   let results = [];
   const bind = (name, list) => $$(`[data-list=${name}] button`, box).forEach((b) => b.onclick = () => {
     const t = list[b.dataset.i]; closeSheet();
@@ -1700,14 +1719,23 @@ function openSongChooser(query = '', { mode = 'song', pid = null } = {}) {
     picked(t, mode, target);
   });
   bind('now', [nowT]); bind('recent', recent);
+  let searchNo = 0;
   const search = async () => {
     const q = $('input[type=search]', box).value.trim();
-    if (!q) return;
-    $('[data-list=search]', box).innerHTML = '<p class="hint">찾는 중…</p>';
-    try { results = await api(`/api/music/search?q=${encodeURIComponent(q)}`); } catch { results = []; }
-    $('[data-list=search]', box).innerHTML = results.length ? results.map(songRow).join('') : '<p class="hint">찾지 못했어요. 다른 이름으로 검색해 보세요.</p>';
+    const out = $('[data-list=search]', box);
+    $('[data-recent]', box)?.classList.toggle('hidden', !!q);
+    if (!q) { out.innerHTML = ''; return; }
+    const no = ++searchNo;
+    out.innerHTML = '<p class="hint">찾는 중…</p>';
+    let r = [];
+    try { r = await api(`/api/music/search?q=${encodeURIComponent(q)}`); } catch {}
+    if (no !== searchNo) return; // 더 최근 검색이 있으면 버리기
+    results = r;
+    out.innerHTML = results.length ? `<h4 class="sp-h">검색 결과</h4>${results.map((t, i) => songRow(t, i, mode)).join('')}` : '<p class="hint">검색 결과가 없어요. 다른 이름으로 찾아보세요.</p>';
     bind('search', results);
   };
+  let typeTimer;
+  $('input[type=search]', box).oninput = () => { clearTimeout(typeTimer); typeTimer = setTimeout(search, 400); }; // 치는 대로 찾기
   $('[data-search]', box).onclick = search;
   const linkIn = $('[data-link]', box);
   linkIn.onchange = () => linkIn.value.trim() && resolveAndPick(linkIn.value.trim(), { mode });
@@ -1725,7 +1753,7 @@ function openSongChooser(query = '', { mode = 'song', pid = null } = {}) {
     window.open(MUSIC_SITES[b.dataset.site][1], '_blank');
   });
   $('input[type=search]', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
-  $('[data-edit]', box).onclick = () => { closeSheet(); setTimeout(() => editWidget('song'), 120); };
+  $('[data-edit]', box)?.addEventListener('click', () => { closeSheet(); setTimeout(() => editWidget('song'), 120); });
   $('[data-app]', box).onclick = () => {
     if (!connected && !window.fandomDesktop) { closeSheet(); return go('settings'); }
     sessionStorage.setItem('pick-mode', mode);
@@ -1737,7 +1765,7 @@ function openSongChooser(query = '', { mode = 'song', pid = null } = {}) {
   const tbox = $('[data-pltarget]', box);
   const drawTargets = () => {
     if (!tbox) return;
-    tbox.innerHTML = playlists().map((p) => `<button type="button" class="${p.id === target ? 'on' : ''}" data-t="${esc(p.id)}">${esc(p.name)} <small>${p.tracks.length}</small></button>`).join('') + '<button type="button" data-new>＋ 새 재생목록</button>';
+    tbox.innerHTML = playlists().map((p) => `<button type="button" class="${p.id === target ? 'on' : ''}" data-t="${esc(p.id)}">${esc(p.name)}</button>`).join('') + '<button type="button" class="ghost" data-new>새 재생목록</button>';
     $$('[data-t]', tbox).forEach((b) => b.onclick = () => { target = b.dataset.t; drawTargets(); });
     $('[data-new]', tbox).onclick = () => {
       tbox.innerHTML = `<div class="copy-row" style="width:100%"><input data-nn maxlength="24" placeholder="새 재생목록 이름" value="재생목록 ${playlists().length + 1}"><button type="button" class="btn small" data-ok>만들기</button></div>`;
@@ -1747,8 +1775,9 @@ function openSongChooser(query = '', { mode = 'song', pid = null } = {}) {
     };
   };
   drawTargets();
-  openSheet(mode === 'add' ? '＋ 재생목록에 노래 담기' : '🎵 노래 고르기 (누르면 바로 재생 · 뒤는 AI 추천)', box);
+  openSheet(mode === 'add' ? '재생목록에 추가' : '검색', box);
   if (query) search();
+  else setTimeout(() => $('input[type=search]', box)?.focus(), 150);
 }
 // 음악 앱에 다녀오면: 그 사이 튼 노래로 바꾸기
 let lastClip = '';
