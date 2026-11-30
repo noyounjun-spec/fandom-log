@@ -2218,7 +2218,7 @@ function renderPlayPanel() {
   }[eng];
   const k = ytKey(), own = (() => { try { return localStorage.getItem('yt-key') || ''; } catch { return ''; } })();
   $('#yt-key').value = own;
-  $('#yt-key-state').textContent = own ? '이 기기에 저장된 키를 써요' : k ? '기본 키를 쓰고 있어요' : '';
+  $('#yt-key-state').textContent = own ? '이 기기에만 저장된 내 키를 써요 (다른 곳으로 보내지 않아요)' : k ? '개발용 키(.env)를 쓰고 있어요' : '키는 이 기기에만 저장돼요. 다른 사람·GitHub에 공유되지 않아요';
 }
 $('#yt-key-save').onclick = async () => {
   const v = $('#yt-key').value.trim();
