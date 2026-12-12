@@ -5,6 +5,7 @@ const UA = navigator.userAgent;
 const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_ANDROID = /Android/.test(UA);
 const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+try { const c = localStorage.getItem('sp-client'); if (c && window.FANDOM_CONFIG) window.FANDOM_CONFIG.spotifyClientId = c; } catch {}
 
 const KINDS = {
   music: ['음악', '🎵'], photo: ['사진', '📷'], video: ['영상', '🎬'], event: ['공연·행사', '🎤'], goods: ['굿즈·앨범', '🛍️'], memo: ['메모', '📝'],
@@ -104,7 +105,7 @@ async function startSpotify() {
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
     client_id: window.FANDOM_CONFIG.spotifyClientId, response_type: 'code', redirect_uri: location.origin + location.pathname,
-    code_challenge_method: 'S256', code_challenge: challenge, scope: 'user-read-recently-played user-top-read user-read-currently-playing user-read-playback-state user-modify-playback-state', state,
+    code_challenge_method: 'S256', code_challenge: challenge, scope: 'user-read-recently-played user-top-read user-read-currently-playing user-read-playback-state user-modify-playback-state streaming user-read-email user-read-private', state,
   });
 }
 async function spotifyReturn() {
@@ -516,6 +517,11 @@ const PLAY_ACTS = ['pl-play', 'toggle', 'prev', 'next', 'song', 'album', 'shuffl
 const DESKTOP_SOURCES = ['spotify-app', 'browser', 'melon', 'app'];
 // 지금 나오는 곡을 sec초 이동 (유튜브·미리듣기·다른 앱 모두)
 async function seekBy(sec) {
+  if (!P.now && !YTP.track && EXT?.source === 'spotify' && spotifyLinked()) {
+    const cur = currentNow()?.progress || 0;
+    EXT.progress = Math.max(0, cur + sec * 1000); EXT.at = Date.now(); updateProgress();
+    return api('/api/now/control', { method: 'POST', json: { action: 'seek', sec, progress: cur } }).then(() => setTimeout(pollNow, 500)).catch((e) => toast(e.message));
+  }
   if (YTP.track && YTP.player?.getCurrentTime) {
     YTP.player.seekTo(Math.max(0, YTP.player.getCurrentTime() + sec), true);
     return updateProgress();
@@ -1085,7 +1091,7 @@ function startNowPolling() {
   extTimer = setInterval(() => {
     if (LIVE_WALL() && !IS_WALLPAPER) return; // 바탕화면 창이 대신 확인
     if (document.visibilityState === 'visible' || DESKTOP) pollNow();
-  }, window.fandomDesktop?.spotifyNow ? 1000 : 5000);
+  }, window.fandomDesktop?.spotifyNow ? 1000 : spotifyLinked() ? 2000 : 5000);
   pollNow();
 }
 setInterval(updateProgress, 1000);
@@ -1275,7 +1281,8 @@ setInterval(maybeReloadForUpdate, 60e3);
 // ═════════════ 전곡 재생 ═════════════
 // 미리듣기(30초) 대신 끝까지: 노트북 앱이면 이 노트북의 Spotify 앱으로(무료 계정 OK, 광고 포함),
 // 아니면 YouTube로(유튜브 API 키가 있을 때). 둘 다 안 되면 미리듣기.
-let playTurn = 0, spFailed = false, spLastErr = '';
+let playTurn = 0, spFailed = false, spLastErr = '', spApiFailed = false;
+const spotifyLinked = () => !!me?.integrations?.spotify;
 const PLAY_PREF = () => { try { return localStorage.getItem('play-engine') || 'auto'; } catch { return 'auto'; } };
 const ytKey = () => { try { return localStorage.getItem('yt-key') || window.FANDOM_CONFIG?.youtubeApiKey || ''; } catch { return window.FANDOM_CONFIG?.youtubeApiKey || ''; } };
 const canSpotifyApp = () => !!window.fandomDesktop?.spotifyPlay && !spFailed;
@@ -1283,6 +1290,7 @@ function playEngine() {
   const pref = PLAY_PREF();
   if (pref === 'preview') return 'preview';
   if (pref === 'youtube') return ytKey() ? 'youtube' : 'preview';
+  if (spotifyLinked() && !spApiFailed) return 'spotify'; // Spotify 계정 연결(Premium): 정확한 곡을 광고 없이
   if (canSpotifyApp()) return 'spotify'; // 노트북 앱: Spotify 앱이 먼저 (유튜브 창·유튜브 광고 없이)
   if (window.fandomDesktop && !window.fandomDesktop.spotifyPlay) oldAppNotice(); // 예전 노트북 앱이라 Spotify로 못 틀어요
   return ytKey() ? 'youtube' : 'preview';
@@ -1296,6 +1304,11 @@ function oldAppNotice() {
 const ENGINE_NAME = { spotify: 'Spotify', youtube: 'YouTube', preview: '미리듣기' };
 let spWatch = { title: '', at: 0, seen: false, adv: '' };
 async function playOnSpotify(t) {
+  if (spotifyLinked() && !spApiFailed) {
+    const ok = await playOnSpotifyApi(t);
+    if (ok !== null) return ok;
+  }
+  if (!window.fandomDesktop?.spotifyPlay) return ytKey() ? playOnYouTube(t) : false;
   if (!t.link) { try { const m = await api(`/api/music/lookup?${new URLSearchParams({ title: t.title, artist: t.artist || '' })}`); t.link = m.url; t.cover ||= m.cover; t.preview ||= m.preview; } catch {} }
   spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
   const r = await window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '' }).catch(() => null);
@@ -1309,15 +1322,64 @@ async function playOnSpotify(t) {
   toast(`${r?.error || 'Spotify에서 틀지 못했어요'} · 미리듣기로 들려 드려요`);
   return false;
 }
+// Spotify Premium 공식 방법: 곡을 Spotify에서 찾아 '이 기기에서 틀어' (노트북 Spotify 앱 / 이 브라우저 / 휴대폰 Spotify 앱)
+const SDK_OK = () => !window.fandomDesktop && !/Android|iPhone|iPad|iPod|Mobile/i.test(UA) && !!navigator.requestMediaKeySystemAccess;
+let spSdk = null;
+function webPlayerDevice() {
+  return (spSdk ||= new Promise((res, rej) => {
+    const start = () => {
+      const pl = new window.Spotify.Player({ name: '덕질로그', volume: 0.8, getOAuthToken: (cb) => api('/api/spotify/token').then((r) => cb(r.token)).catch(() => cb('')) });
+      window.__spPlayer = pl;
+      const to = setTimeout(() => { spSdk = null; rej(new Error('브라우저 플레이어가 준비되지 않았어요')); }, 12000);
+      pl.addListener('ready', ({ device_id }) => { clearTimeout(to); res(device_id); });
+      ['initialization_error', 'authentication_error', 'account_error'].forEach((ev) => pl.addListener(ev, ({ message }) => { clearTimeout(to); spSdk = null; rej(new Error(message)); }));
+      pl.connect();
+    };
+    if (window.Spotify?.Player) return start();
+    window.onSpotifyWebPlaybackSDKReady = start;
+    const sc = document.createElement('script');
+    sc.src = 'https://sdk.scdn.co/spotify-player.js';
+    sc.onerror = () => { spSdk = null; rej(new Error('Spotify 플레이어를 불러오지 못했어요')); };
+    document.head.append(sc);
+  }));
+}
+addEventListener('pointerdown', () => { try { window.__spPlayer?.activateElement?.(); } catch {} }, { capture: true }); // 브라우저 소리 허용
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 성공 true / 실패 false / 이 방법을 못 쓰면 null (다른 방법으로)
+async function playOnSpotifyApi(t) {
+  const desk = !!window.fandomDesktop;
+  let deviceId = null;
+  if (SDK_OK()) deviceId = await webPlayerDevice().catch(() => null);
+  const ask = () => api('/api/spotify/play', { method: 'POST', json: { title: t.title, artist: t.artist || '', deviceId, prefer: desk ? 'computer' : '' } }).catch((e) => ({ ok: false, error: e.message, auth: /연결/.test(e.message) }));
+  let r = await ask();
+  if (!r.ok && r.noDevice && desk && window.fandomDesktop.spotifyPlay) {
+    toast('Spotify 앱을 켜는 중…');
+    window.fandomDesktop.spotifyPlay({ title: t.title, artist: t.artist || '', link: t.link || '', uri: r.track?.uri || '' }).catch(() => {});
+    for (let k = 0; k < 6 && !r.ok; k++) { await wait(1500); r = await ask(); }
+  }
+  if (r.ok) {
+    spLastErr = ''; try { localStorage.removeItem('sp-last-err'); } catch {}
+    if (r.track) { P.ext && (P.ext.spTitle = r.track.title); t.cover ||= r.track.cover; }
+    spWatch = { title: t.title, at: Date.now(), seen: false, adv: '' };
+    setTimeout(pollNow, 600); setTimeout(pollNow, 1800);
+    return true;
+  }
+  spLastErr = `${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} '${t.title}' → ${r.error || '응답 없음'}`;
+  try { localStorage.setItem('sp-last-err', spLastErr); } catch {}
+  if (r.auth || r.premium) { spApiFailed = true; toast(r.error); return null; } // 연결이 풀렸거나 Premium이 아니면 예전 방법으로
+  if (r.notFound) { toast(`${r.error}${ytKey() ? ' → YouTube로 틀어요' : ''}`); return ytKey() ? playOnYouTube(t) : false; }
+  toast(r.error || 'Spotify로 틀지 못했어요');
+  return null;
+}
 const tnorm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const sameSong = (a, b) => { const x = tnorm(a), y = tnorm(b); return !!x && !!y && (x.includes(y.slice(0, 10)) || y.includes(x.slice(0, 10))); };
 function spotifyWatch(now) {
   const want = P.ext?.title;
   if (!want) return;
-  if (now && sameSong(now.title, want)) {
+  if (now && (sameSong(now.title, want) || sameSong(now.title, P.ext.spTitle))) {
     spWatch.seen = true;
     const rem = (now.duration || 0) - (now.progress || 0);
-    if (now.playing && now.duration && rem < 2500 && spWatch.adv !== want) { // 곡이 끝나면 덕질로그 목록의 다음 곡
+    if (now.playing && now.duration && rem < (window.fandomDesktop ? 2500 : 4500) && spWatch.adv !== want) { // 곡이 끝나면 덕질로그 목록의 다음 곡
       spWatch.adv = want;
       setTimeout(() => { if (P.ext?.title === want && P.engine === 'spotify') advance(); }, Math.max(0, rem - 400));
     }
@@ -2296,16 +2358,35 @@ function renderPlayPanel() {
     b.onclick = () => { try { localStorage.setItem('play-engine', b.dataset.e); } catch {} spFailed = false; renderPlayPanel(); toast(`${b.textContent}(으)로 들을게요`); };
   });
   const eng = playEngine();
-  $('#play-now').innerHTML = {
+  $('#play-now').innerHTML = (eng === 'spotify' && spotifyLinked() && !spApiFailed) ? '지금: <b>Spotify 계정</b>으로 전곡 재생 — 정확한 곡을 바로 틀어요 (Premium이면 광고 없음). 노트북은 Spotify 앱에서, 웹은 이 브라우저에서, 휴대폰은 Spotify 앱에서 나와요.' : {
     spotify: '지금: <b>Spotify 앱</b>으로 전곡 재생 — 이 노트북의 Spotify 앱이 노래를 틀어요 (무료 계정은 광고가 나와요). 덕질로그의 재생목록·다음 곡·버튼은 그대로 써요.',
     youtube: '지금: <b>YouTube</b>로 전곡 재생 — 작은 영상 창이 같이 떠요.',
     preview: `지금: <b>30초 미리듣기</b>${desk ? '' : ' — 노트북 앱에서는 Spotify 앱으로, 아래에 YouTube 키를 넣으면 어디서나 전곡으로 들을 수 있어요'}`,
   }[eng] + (window.fandomDesktop && !desk ? '<br><b style="color:#e0245e">노트북 앱이 예전 버전이라 Spotify 앱으로 틀 수 없어요.</b> 작업 표시줄의 덕질로그 아이콘 오른쪽 클릭 → <b>"새 버전 설치하고 다시 시작"</b>(없으면 "업데이트 확인")을 눌러 주세요.' : '')
     + ((() => { const e = spLastErr || (() => { try { return localStorage.getItem('sp-last-err'); } catch { return ''; } })(); return e ? `<br><b style="color:#e0245e">마지막 Spotify 실패: ${esc(e)}</b>` : ''; })());
+  // Spotify Premium 연결
+  const cid = window.FANDOM_CONFIG?.spotifyClientId || '';
+  const linked = spotifyLinked();
+  $('#spl-status').textContent = linked ? (spApiFailed ? '연결은 됐지만 지금은 쓸 수 없어요 (Premium 계정인지 확인해 주세요)' : '연결됨 · 정확한 곡을 광고 없이 바로 틀어요')
+    : cid ? '연결하기를 누르고 Spotify에 로그인하면 끝' : '먼저 아래에 Client ID를 넣어 주세요';
+  $('#spl-connect').textContent = linked ? '다시 연결' : '연결하기';
+  $('#spl-connect').disabled = !cid;
+  $('#spl-connect').onclick = () => startSpotify();
+  $('#spl-client').value = (() => { try { return localStorage.getItem('sp-client') || ''; } catch { return ''; } })() || cid;
+  $('#spl-client-row').classList.toggle('hidden', linked && !!cid);
+  if (!cid) $('#spl-how').setAttribute('open', '');
   const k = ytKey(), own = (() => { try { return localStorage.getItem('yt-key') || ''; } catch { return ''; } })();
   $('#yt-key').value = own;
   $('#yt-key-state').textContent = own ? '이 기기에만 저장된 내 키를 써요 (다른 곳으로 보내지 않아요)' : k ? '개발용 키(.env)를 쓰고 있어요' : '키는 이 기기에만 저장돼요. 다른 사람·GitHub에 공유되지 않아요';
 }
+$('#spl-client-save').onclick = () => {
+  const v = $('#spl-client').value.trim();
+  if (v && !/^[0-9a-f]{32}$/i.test(v)) return toast('Client ID는 32자리 영문·숫자예요. 다시 복사해 주세요');
+  try { v ? localStorage.setItem('sp-client', v) : localStorage.removeItem('sp-client'); } catch {}
+  window.FANDOM_CONFIG.spotifyClientId = v;
+  toast(v ? 'Client ID를 저장했어요. 이제 연결하기를 눌러 주세요' : 'Client ID를 지웠어요');
+  renderSettings();
+};
 $('#yt-key-save').onclick = async () => {
   const v = $('#yt-key').value.trim();
   const st = $('#yt-key-state');
