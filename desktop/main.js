@@ -113,6 +113,7 @@ async function getJson(url) {
 }
 async function spotifyUriFor(t) {
   const key = `${nrm(t.title)}|${nrm(t.artist)}`;
+  if (/^spotify:track:[A-Za-z0-9]{22}$/.test(t.uri || '')) return t.uri; // 화면이 Spotify에서 이미 찾은 곡
   if (spUri.has(key)) return spUri.get(key);
   lastWhy = '';
   let apple = /(music|itunes)\.apple\.com/.test(t.link || '') ? t.link : null;
@@ -163,7 +164,7 @@ async function spotifyPlayTrack(t) {
   for (let k = 0; k < 5; k++) { await wait(600); if (await spotifyIsPlaying(t.title)) return { ok: true, uri }; }
   return { ok: false, error: 'Spotify 앱을 열지 못했어요', noApp: true };
 }
-ipcMain.handle('desk:spotify-play', (e, t) => (fromUs(e) ? spotifyPlayTrack({ title: String(t?.title || ''), artist: String(t?.artist || ''), link: String(t?.link || '') }) : { ok: false }));
+ipcMain.handle('desk:spotify-play', (e, t) => (fromUs(e) ? spotifyPlayTrack({ title: String(t?.title || ''), artist: String(t?.artist || ''), link: String(t?.link || ''), uri: String(t?.uri || '') }) : { ok: false }));
 
 // ───────────── 내 폴더 ─────────────
 const fs = require('fs');

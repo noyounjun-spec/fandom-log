@@ -266,9 +266,57 @@
     }
     return null;
   }
-  async function control(action, playing) {
+  // ───── Spotify Premium: 정확한 곡을 내 기기(Spotify 앱·이 브라우저·휴대폰)에서 바로 틀기 ─────
+  const nz = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  async function spotifyFind(d, title, artist) {
+    for (const q of [`track:${title} artist:${artist}`, `${title} ${artist}`, title]) {
+      if (!q.trim()) continue;
+      const r = await spotifyRaw(d, 'GET', `/search?${new URLSearchParams({ q, type: 'track', limit: '8' })}`);
+      if (!r.ok) continue;
+      const items = (await r.json()).tracks?.items || [];
+      const T = nz(title), A = nz(artist);
+      const hit = items.find((x) => nz(x.name) === T && (!A || x.artists.some((y) => nz(y.name).includes(A.slice(0, 5)) || A.includes(nz(y.name).slice(0, 5)))))
+        || items.find((x) => nz(x.name) === T) || items.find((x) => nz(x.name).includes(T) || T.includes(nz(x.name)));
+      if (hit) return hit;
+    }
+    return null;
+  }
+  async function spotifyPlay({ title, artist, deviceId, prefer }) {
     const d = (await ints()).spotify;
     if (!d) throw new HttpError(400, 'Spotify가 연결되어 있지 않아요');
+    const tr = await spotifyFind(d, title || '', artist || '');
+    if (!tr) return { ok: false, notFound: true, error: 'Spotify에서 이 곡을 찾지 못했어요' };
+    let dev = deviceId;
+    let devices = [];
+    if (!dev) {
+      const r = await spotifyRaw(d, 'GET', '/me/player/devices');
+      devices = r.ok ? (await r.json()).devices || [] : [];
+      const usable = devices.filter((x) => !x.is_restricted);
+      dev = (prefer === 'computer' && usable.find((x) => x.type === 'Computer' && x.name !== '덕질로그'))?.id
+        || usable.find((x) => x.is_active)?.id || usable.find((x) => x.type === 'Computer' && x.name !== '덕질로그')?.id || usable.find((x) => x.type === 'Smartphone')?.id || usable[0]?.id;
+    }
+    const track = { uri: tr.uri, title: tr.name, artist: tr.artists.map((x) => x.name).join(', '), cover: tr.album?.images?.[0]?.url || null, duration: tr.duration_ms };
+    if (!dev) return { ok: false, noDevice: true, track, error: 'Spotify 앱이 켜져 있지 않아요' };
+    const r = await spotifyRaw(d, 'PUT', `/me/player/play?device_id=${encodeURIComponent(dev)}`, JSON.stringify({ uris: [tr.uri] }));
+    if (r.status === 403) return { ok: false, premium: true, track, error: 'Spotify Premium 계정에서만 여기서 틀 수 있어요' };
+    if (r.status === 404) return { ok: false, noDevice: true, track, error: 'Spotify 앱이 켜져 있지 않아요' };
+    if (!r.ok && r.status !== 204) return { ok: false, track, error: `Spotify 재생 실패 (${r.status})` };
+    return { ok: true, track, device: devices.find((x) => x.id === dev)?.name || '' };
+  }
+  async function spotifyAccess() {
+    const d = (await ints()).spotify;
+    if (!d) throw new HttpError(400, 'Spotify가 연결되어 있지 않아요');
+    if (Date.now() > d.exp - 60000) await spotifyGet(d, '/me');
+    return { token: d.access };
+  }
+  async function control(action, playing, sec = 0, progress = 0) {
+    const d = (await ints()).spotify;
+    if (!d) throw new HttpError(400, 'Spotify가 연결되어 있지 않아요');
+    if (action === 'seek') {
+      const r = await spotifyRaw(d, 'PUT', `/me/player/seek?position_ms=${Math.max(0, Math.round(progress + sec * 1000))}`);
+      if (!r.ok && r.status !== 204) throw new HttpError(400, `Spotify 이동 실패 (${r.status})`);
+      return { ok: true };
+    }
     const [m, u] = { toggle: playing ? ['PUT', '/me/player/pause'] : ['PUT', '/me/player/play'], next: ['POST', '/me/player/next'], prev: ['POST', '/me/player/previous'] }[action];
     const r = await spotifyRaw(d, m, u);
     if (r.status === 403) throw new HttpError(400, 'Spotify Premium에서만 여기서 조작할 수 있어요');
@@ -525,7 +573,9 @@
     }
     if (p === '/api/integrations/spotify/sync') return { added: await syncSpotify() };
     if (p === '/api/now') return { now: await nowPlaying() };
-    if (p === '/api/now/control' && M === 'POST') { const b = await body(); return control(b.action, b.playing); }
+    if (p === '/api/now/control' && M === 'POST') { const b = await body(); return control(b.action, b.playing, b.sec, b.progress); }
+    if (p === '/api/spotify/play' && M === 'POST') return spotifyPlay(await body());
+    if (p === '/api/spotify/token') return spotifyAccess();
     if (p === '/api/music/resolve') return resolveLink(Q.get('text'));
     if (p === '/api/music/search') {
       // 노래 검색 (Apple 음악 목록) — 올해의 노래 고르기용

@@ -176,6 +176,23 @@
             <button type="button" data-e="auto">자동</button><button type="button" data-e="spotify">Spotify 앱</button><button type="button" data-e="youtube">YouTube</button><button type="button" data-e="preview">미리듣기</button>
           </div>
           <p class="hint" id="play-now" style="margin:10px 0 0"></p>
+          <div class="spl" id="spl">
+            <div class="svc"><div class="svc-ico" style="background:#1ed760">♫</div>
+              <div class="svc-body"><b>Spotify Premium으로 광고 없이</b><span id="spl-status"></span></div>
+              <button type="button" class="btn small spotify" id="spl-connect">연결하기</button></div>
+            <label class="field" id="spl-client-row"><span>Spotify Client ID <small>· 한 번만 넣으면 돼요 (비밀번호 아님)</small></span>
+              <div class="copy-row"><input id="spl-client" placeholder="32자리 영문·숫자" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="button" class="btn small" id="spl-client-save">저장</button></div></label>
+            <details class="more" id="spl-how">
+              <summary>Spotify Client ID 받는 법 (무료 · 3분)</summary>
+              <ol class="steps">
+                <li><span><a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify for Developers</a>에 <b>Premium 계정</b>으로 로그인하고 <b>Create app</b>을 눌러요</span></li>
+                <li><span>App name·description은 아무거나 (예: 덕질로그). <b>Redirect URIs</b>에 아래를 하나씩 넣고 <b>Add</b>:<br><code>https://noyounjun-spec.github.io/fandom-log/</code><br><code>http://127.0.0.1:47816/</code></span></li>
+                <li><span><b>Which API/SDKs</b>에서 <b>Web API</b>와 <b>Web Playback SDK</b>를 체크하고, 약관에 동의한 뒤 <b>Save</b></span></li>
+                <li><span>만들어진 앱의 <b>Settings</b>에서 <b>Client ID</b>를 복사해 위 칸에 붙여 넣고 <b>저장</b> → <b>연결하기</b></span></li>
+              </ol>
+              <p class="hint" style="margin:0">친구가 쓰려면 앱의 <b>User Management</b>에 친구의 Spotify 이메일을 추가해 주세요 (개발용 앱은 최대 25명).</p>
+            </details>
+          </div>
           <label class="field" style="margin-top:14px"><span>YouTube API 키 <small>· 휴대폰·웹에서도 전곡으로 들으려면</small></span>
             <div class="copy-row"><input id="yt-key" type="password" placeholder="AIza로 시작하는 키" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="button" class="btn small" id="yt-key-save">저장</button></div></label>
           <p class="hint" id="yt-key-state" style="margin:6px 0 0"></p>
